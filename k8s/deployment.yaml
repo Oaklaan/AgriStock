@@ -1,0 +1,180 @@
+# ── Backend Deployment ───────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agri-backend
+  labels:
+    app: agri-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: agri-backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: agri-backend
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/YOUR_ORG/agri-inventory/backend:latest
+          ports:
+            - containerPort: 4000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agri-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agri-secrets
+                  key: REDIS_URL
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: agri-secrets
+                  key: JWT_SECRET
+            - name: NODE_ENV
+              value: production
+            - name: CLIENT_URL
+              value: https://agri.yourdomain.com
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agri-backend-svc
+spec:
+  selector:
+    app: agri-backend
+  ports:
+    - port: 80
+      targetPort: 4000
+---
+# ── Frontend Deployment ───────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agri-frontend
+  labels:
+    app: agri-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: agri-frontend
+  template:
+    metadata:
+      labels:
+        app: agri-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: ghcr.io/YOUR_ORG/agri-inventory/frontend:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agri-frontend-svc
+spec:
+  selector:
+    app: agri-frontend
+  ports:
+    - port: 80
+      targetPort: 80
+---
+# ── Ingress (HTTPS + routing) ─────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agri-ingress
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # Required for WebSocket (Socket.io)
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+spec:
+  tls:
+    - hosts:
+        - agri.yourdomain.com
+        - api.agri.yourdomain.com
+      secretName: agri-tls
+  rules:
+    - host: agri.yourdomain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agri-frontend-svc
+                port:
+                  number: 80
+    - host: api.agri.yourdomain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agri-backend-svc
+                port:
+                  number: 80
+---
+# ── HPA — auto-scale backend on CPU ──────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agri-backend-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agri-backend
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

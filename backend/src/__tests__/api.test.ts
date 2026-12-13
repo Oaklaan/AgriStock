@@ -1,0 +1,226 @@
+import express from 'express';
+import http from 'http';
+import jwt from 'jsonwebtoken';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockedDb = vi.hoisted(() => ({
+  user: { findUnique: vi.fn() },
+  product: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn() },
+  transaction: { create: vi.fn() },
+  order: { create: vi.fn(), findMany: vi.fn() },
+  $transaction: vi.fn(),
+}));
+
+vi.mock('../db', () => ({ prisma: mockedDb }));
+vi.mock('../socket/socket', () => ({ getIO: () => ({}) }));
+vi.mock('../socket/alertService', () => ({ checkAndEmitAlerts: vi.fn() }));
+
+import { productsRouter } from '../routes/products';
+import { ordersRouter } from '../routes/orders';
+import { errorHandler } from '../middleware/errorHandler';
+
+const app = express();
+app.use(express.json());
+app.use('/api/v1/products', productsRouter);
+app.use('/api/v1/orders', ordersRouter);
+app.get('/explode', (_req, _res, next) => next(new Error('database password leaked')));
+app.use(errorHandler);
+
+const server = http.createServer(app);
+let baseUrl = '';
+let currentUser: {
+  id: string;
+  email: string;
+  role: string;
+  warehouseId: string | null;
+  isActive: boolean;
+};
+let stockProduct: { id: string; name: string; warehouseId: string; qtyOnHand: number; reorderPoint: number };
+let txProductUpdate: any;
+let txTransactionCreate: any;
+
+function token(overrides: Record<string, unknown> = {}) {
+  return jwt.sign({ id: currentUser.id, ...overrides }, process.env.JWT_SECRET!);
+}
+
+async function request(path: string, init: RequestInit = {}, userToken = token()) {
+  const headers = new Headers(init.headers);
+  headers.set('authorization', `Bearer ${userToken}`);
+  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+  return fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers,
+  });
+}
+
+beforeAll(async () => {
+  process.env.JWT_SECRET = 'vitest-only-secret-that-is-long-enough';
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Test server did not bind a TCP port');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.NODE_ENV = 'test';
+  currentUser = {
+    id: 'manager-1',
+    email: 'manager@example.test',
+    role: 'MANAGER',
+    warehouseId: 'warehouse-a',
+    isActive: true,
+  };
+  mockedDb.user.findUnique.mockImplementation(async () => currentUser);
+  mockedDb.product.findMany.mockResolvedValue([]);
+  mockedDb.product.count.mockResolvedValue(0);
+  stockProduct = {
+    id: 'product-1',
+    name: 'Seed packet',
+    warehouseId: 'warehouse-a',
+    qtyOnHand: 10,
+    reorderPoint: 3,
+  };
+  txProductUpdate = vi.fn(async ({ data }: { data: { qtyOnHand: number } }) => ({ ...stockProduct, ...data }));
+  txTransactionCreate = vi.fn(async ({ data }: { data: unknown }) => data);
+  const tx = {
+    product: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; warehouseId?: string } }) =>
+        where.id === stockProduct.id && (!where.warehouseId || where.warehouseId === stockProduct.warehouseId)
+          ? stockProduct
+          : null),
+      update: txProductUpdate,
+    },
+    transaction: { create: txTransactionCreate },
+  };
+  mockedDb.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
+});
+
+describe('stock movements', () => {
+  it('adds inbound stock and records matching before and after balances atomically', async () => {
+    const response = await request('/api/v1/products/product-1/stock', {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'INBOUND', quantity: 5 }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ qtyOnHand: 15 });
+    expect(txProductUpdate).toHaveBeenCalledWith({ where: { id: 'product-1' }, data: { qtyOnHand: 15 } });
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ type: 'INBOUND', quantity: 5, qtyBefore: 10, qtyAfter: 15 }),
+    }));
+    expect(mockedDb.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+  });
+
+  it('subtracts outbound stock without allowing a negative balance', async () => {
+    const response = await request('/api/v1/products/product-1/stock', {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'OUTBOUND', quantity: 4 }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ qtyOnHand: 6 });
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ type: 'OUTBOUND', quantity: 4, qtyBefore: 10, qtyAfter: 6 }),
+    }));
+
+    txProductUpdate.mockClear();
+    txTransactionCreate.mockClear();
+    const overdraw = await request('/api/v1/products/product-1/stock', {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'OUTBOUND', quantity: 11 }),
+    });
+    expect(overdraw.status).toBe(409);
+    expect(txProductUpdate).not.toHaveBeenCalled();
+    expect(txTransactionCreate).not.toHaveBeenCalled();
+  });
+
+  it('treats an adjustment as the newly counted balance and records the difference', async () => {
+    const response = await request('/api/v1/products/product-1/stock', {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'ADJUSTMENT', quantity: 3 }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ qtyOnHand: 3 });
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ type: 'ADJUSTMENT', quantity: 7, qtyBefore: 10, qtyAfter: 3 }),
+    }));
+  });
+
+  it('asks the client to refresh when a concurrent stock update wins', async () => {
+    mockedDb.$transaction.mockRejectedValueOnce({ code: 'P2034' });
+    const response = await request('/api/v1/products/product-1/stock', {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'OUTBOUND', quantity: 1 }),
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'Stock changed during this update. Refresh and try again.' });
+  });
+});
+
+describe('permissions and warehouse boundaries', () => {
+  it('rejects an inactive account before accessing protected data', async () => {
+    currentUser.isActive = false;
+    const response = await request('/api/v1/products');
+
+    expect(response.status).toBe(401);
+    expect(mockedDb.product.findMany).not.toHaveBeenCalled();
+  });
+
+  it('uses current database role and warehouse instead of stale token claims', async () => {
+    const staleAdminToken = token({ role: 'ADMIN', warehouseId: 'warehouse-b' });
+    const response = await request('/api/v1/products?warehouseId=warehouse-b', {}, staleAdminToken);
+
+    expect(response.status).toBe(200);
+    expect(mockedDb.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ warehouseId: 'warehouse-a' }),
+    }));
+
+    const adminAction = await request('/api/v1/products/product-1', {
+      method: 'DELETE',
+    }, staleAdminToken);
+    expect(adminAction.status).toBe(403);
+    expect(mockedDb.product.update).not.toHaveBeenCalled();
+  });
+
+  it('blocks manager orders containing products from another warehouse', async () => {
+    const productId = '00000000-0000-4000-8000-000000000001';
+    mockedDb.product.findMany.mockResolvedValue([]);
+    const response = await request('/api/v1/orders', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'SALES', items: [{ productId, quantity: 1, unitPrice: 10 }] }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(mockedDb.order.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('order validation and API errors', () => {
+  it('rejects purchase orders without a supplier', async () => {
+    const response = await request('/api/v1/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'PURCHASE',
+        items: [{ productId: '00000000-0000-4000-8000-000000000001', quantity: 1, unitPrice: 10 }],
+      }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(mockedDb.order.create).not.toHaveBeenCalled();
+  });
+
+  it('returns a generic message for unexpected production errors', async () => {
+    process.env.NODE_ENV = 'production';
+    const response = await request('/explode');
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Internal server error' });
+  });
+});

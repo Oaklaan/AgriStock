@@ -1,0 +1,9 @@
+# Terminal 1 — from agri-inventory root folder
+docker compose up -d
+cd backend && npm run dev
+
+# Terminal 2 — open a new tab with +
+cd frontend && npm run dev
+
+Admin: admin@agri.local / Admin@1234
+Warehouse: warehouse@agri.local / Warehouse@1234
