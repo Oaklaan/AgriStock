@@ -145,12 +145,16 @@ jobs:
             exit 1
           fi
           mkdir -p "$HOME/.kube"
-          if ! printf '%s' "$KUBE_CONFIG" | base64 --decode > "$HOME/.kube/config"; then
-            echo "::error::KUBE_CONFIG must contain a valid base64-encoded kubeconfig."
+          config_path="$HOME/.kube/config"
+          if ! printf '%s' "$KUBE_CONFIG" | base64 --decode > "$config_path" 2>/dev/null || \
+            ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null 2>&1; then
+            printf '%s' "$KUBE_CONFIG" > "$config_path"
+          fi
+          chmod 600 "$config_path"
+          if ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null; then
+            echo "::error::KUBE_CONFIG must be raw kubeconfig YAML or its Base64 encoding, with a current context."
             exit 1
           fi
-          chmod 600 "$HOME/.kube/config"
-          kubectl config view --minify >/dev/null
 
       - name: Run DB migrations
         run: |
