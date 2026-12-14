@@ -114,7 +114,24 @@ productsRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthReques
   try {
     const data = createSchema.parse(req.body);
     if (req.user!.role !== 'ADMIN') data.warehouseId = req.user!.warehouseId!;
-    const product = await prisma.product.create({ data });
+    const product = await prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({ data });
+      if (data.qtyOnHand > 0) {
+        await tx.transaction.create({
+          data: {
+            productId: created.id,
+            type: 'INBOUND',
+            quantity: data.qtyOnHand,
+            qtyBefore: 0,
+            qtyAfter: data.qtyOnHand,
+            unitCost: data.unitCost,
+            performedBy: req.user!.id,
+            notes: 'Opening stock',
+          },
+        });
+      }
+      return created;
+    });
     res.status(201).json(product);
   } catch (err) { next(err); }
 });

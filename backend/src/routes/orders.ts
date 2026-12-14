@@ -1,8 +1,11 @@
 // src/routes/orders.ts
+import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, requireRole, requireWarehouseAssignment, AuthRequest } from '../middleware/auth';
+import { checkAndEmitAlerts } from '../socket/alertService';
+import { getIO } from '../socket/socket';
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
@@ -94,4 +97,97 @@ ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest,
 
     res.status(201).json(order);
   } catch (err) { next(err); }
+});
+
+// POST /api/v1/orders/:id/complete
+ordersRouter.post('/:id/complete', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res, next) => {
+  try {
+    const updatedProducts = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: req.params.id },
+        include: { items: { include: { product: true } } },
+      });
+      if (!order) {
+        const error = new Error('Order not found') as Error & { statusCode: number };
+        error.statusCode = 404;
+        throw error;
+      }
+      if (order.status === 'COMPLETED') {
+        const error = new Error('Order is already completed') as Error & { statusCode: number };
+        error.statusCode = 409;
+        throw error;
+      }
+      if (order.status === 'CANCELLED') {
+        const error = new Error('Cancelled orders cannot be completed') as Error & { statusCode: number };
+        error.statusCode = 409;
+        throw error;
+      }
+      if (req.user!.role !== 'ADMIN' && order.items.some(
+        (item: { product: { warehouseId: string } }) => item.product.warehouseId !== req.user!.warehouseId
+      )) {
+        const error = new Error('Orders can only be completed for products from your assigned warehouse') as Error & { statusCode: number };
+        error.statusCode = 403;
+        throw error;
+      }
+
+      const products = [];
+      for (const item of order.items) {
+        const product = await tx.product.findFirst({
+          where: {
+            id: item.productId,
+            ...(req.user!.role === 'ADMIN' ? {} : { warehouseId: req.user!.warehouseId! }),
+          },
+        });
+        if (!product) {
+          const error = new Error('An order product is no longer available in this warehouse') as Error & { statusCode: number };
+          error.statusCode = 409;
+          throw error;
+        }
+
+        const qtyBefore = new Prisma.Decimal(product.qtyOnHand);
+        const quantity = new Prisma.Decimal(item.quantity);
+        const qtyAfter = order.type === 'PURCHASE'
+          ? qtyBefore.plus(quantity)
+          : qtyBefore.minus(quantity);
+        if (qtyAfter.lessThan(0)) {
+          const error = new Error(`Not enough stock to complete sales order for ${product.name}`) as Error & { statusCode: number };
+          error.statusCode = 409;
+          throw error;
+        }
+
+        const updated = await tx.product.update({
+          where: { id: product.id },
+          data: { qtyOnHand: qtyAfter },
+        });
+        await tx.transaction.create({
+          data: {
+            productId: product.id,
+            type: order.type === 'PURCHASE' ? 'INBOUND' : 'OUTBOUND',
+            quantity,
+            qtyBefore,
+            qtyAfter,
+            unitCost: item.unitPrice,
+            orderId: order.id,
+            performedBy: req.user!.id,
+            notes: `Order ${order.orderNumber} completed`,
+          },
+        });
+        products.push(updated);
+      }
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: { status: 'COMPLETED', completedAt: new Date() },
+      });
+      return products;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    await Promise.all(updatedProducts.map((product) => checkAndEmitAlerts(getIO(), product)));
+    res.json({ message: 'Order completed and inventory updated' });
+  } catch (err) {
+    if ((err as { code?: string }).code === 'P2034') {
+      return res.status(409).json({ error: 'Order or stock changed during completion. Refresh and try again.' });
+    }
+    next(err);
+  }
 });

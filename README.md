@@ -15,6 +15,8 @@ AgriInventory is a full-stack agricultural hardware inventory management system 
 - Role-based access for Admin, Manager, and Warehouse users
 - Warehouse-scoped inventory and stock movements
 - Purchase and sales order management
+- Automatic stock and transaction updates when orders are completed
+- Opening stock recorded when products are added with an initial quantity
 - Transaction history and analytics dashboards
 - Low-stock notifications
 - JWT and optional Google sign-in

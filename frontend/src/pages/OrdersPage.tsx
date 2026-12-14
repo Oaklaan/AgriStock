@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { ordersApi, productsApi } from '../services/api';
 import { format } from 'date-fns';
-import { Plus, ShoppingCart, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Check, Plus, ShoppingCart, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { FormEvent } from 'react';
 import type { Order, OrderStatus, Product } from '../types';
@@ -350,6 +350,25 @@ export function OrdersPage() {
     },
   });
 
+  const completeOrder = useMutation({
+    mutationFn: (id: string) => ordersApi.complete(id),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['orders'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+      ]);
+      toast.success('Order completed and inventory updated');
+    },
+    onError: (error) => {
+      const message = isAxiosError<{ error?: string }>(error)
+        ? error.response?.data?.error
+        : undefined;
+      toast.error(message || 'Failed to complete order');
+    },
+  });
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
 
@@ -392,13 +411,13 @@ export function OrdersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                {['Order #','Type','Status','Supplier','Items','Total amount','Created','Expected'].map(h => <th key={h}>{h}</th>)}
+                {['Order #','Type','Status','Supplier','Items','Total amount','Created','Expected','Actions'].map(h => <th key={h}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {isLoading
                 ? Array.from({ length: 6 }).map((_, i) => (
-                    <tr key={i}>{Array.from({ length: 8 }).map((_, j) => (
+                    <tr key={i}>{Array.from({ length: 9 }).map((_, j) => (
                       <td key={j}><div className="skeleton" style={{ height: 13, width: j === 0 ? 100 : 70 }} /></td>
                     ))}</tr>
                   ))
@@ -419,11 +438,24 @@ export function OrdersPage() {
                       </td>
                       <td style={{ fontSize: 12, color: 'var(--sand)' }}>{format(new Date(order.createdAt), 'dd MMM yy')}</td>
                       <td style={{ fontSize: 12, color: 'var(--sand)' }}>{order.expectedAt ? format(new Date(order.expectedAt), 'dd MMM yy') : '—'}</td>
+                      <td>
+                        {role !== 'WAREHOUSE' && !['COMPLETED', 'CANCELLED'].includes(order.status) && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={completeOrder.isPending}
+                            onClick={() => completeOrder.mutate(order.id)}
+                            style={{ padding: '6px 9px', fontSize: 11, whiteSpace: 'nowrap' }}
+                          >
+                            <Check size={13} /> Complete
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))
               }
               {!isLoading && (orders as Order[]).length === 0 && (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--sand)', opacity: 0.5 }}>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--sand)', opacity: 0.5 }}>
                   <ShoppingCart size={32} style={{ margin: '0 auto 8px', display: 'block', opacity: 0.3 }} />
                   No orders found
                 </td></tr>

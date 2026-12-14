@@ -1,349 +1,544 @@
 # AgriInventory Architecture
 
-## 1. Overview
+## Document Overview
 
-AgriInventory is a warehouse and inventory management system for agricultural hardware operations. The application helps teams manage stock levels, supplier and purchase workflows, order tracking, user access, and operational alerts across one or more warehouses.
+This document describes the implemented architecture of AgriInventory: a full-stack application for managing agricultural hardware inventory across warehouses.
 
-The system follows a layered architecture with:
+### Contents
 
-- A React + TypeScript frontend for interactive dashboards and inventory workflows
-- An Express + TypeScript backend for API orchestration, validation, authorization, and business logic
-- PostgreSQL as the system of record via Prisma ORM
-- Redis and Socket.IO for real-time stock alerts and multi-instance communication
-- Docker Compose for local infrastructure and Kubernetes manifests for deployment readiness
+1. [System Summary](#1-system-summary)
+2. [Architecture at a Glance](#2-architecture-at-a-glance)
+3. [Repository Structure](#3-repository-structure)
+4. [Runtime Components](#4-runtime-components)
+5. [Domain Model](#5-domain-model)
+6. [Request and Data Flows](#6-request-and-data-flows)
+7. [Authentication and Authorization](#7-authentication-and-authorization)
+8. [Real-Time Architecture](#8-real-time-architecture)
+9. [Infrastructure and Deployment](#9-infrastructure-and-deployment)
+10. [Security and Reliability](#10-security-and-reliability)
+11. [Testing and Operations](#11-testing-and-operations)
+12. [Known Boundaries and Evolution](#12-known-boundaries-and-evolution)
 
-## 2. High-Level Architecture
+## 1. System Summary
+
+AgriInventory separates presentation, application logic, persistence, and real-time notification responsibilities:
+
+| Concern | Implementation |
+|---|---|
+| Web application | React 18, TypeScript, Vite |
+| Application API | Node.js, Express, TypeScript |
+| Database | PostgreSQL accessed through Prisma |
+| Real-time messaging | Socket.IO with an optional Redis adapter |
+| Local infrastructure | Docker Compose |
+| Deployment template | Kubernetes deployments, services, ingress, and HPA |
+
+The application supports:
+
+- Admin, manager, and warehouse-user roles
+- Warehouse-scoped inventory access
+- Product categories and suppliers
+- Purchase and sales orders
+- Stock movement history
+- Low-stock and out-of-stock notifications
+- JWT and optional Google sign-in
+- Operational analytics
+
+## 2. Architecture at a Glance
 
 ```text
-┌─────────────────────────────────────────────────────────────────────┐
-│                        Client Layer                                  │
-│  React SPA (Vite)                                                  │
-│  - Login / role-aware dashboard                                     │
-│  - Inventory, transactions, orders, user management               │
-│  - Zustand auth state + React Query data caching                   │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │ HTTPS / REST + Socket.IO
-                                ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                       API Layer (Express)                             │
-│  backend/src/app.ts                                                 │
-│  Routes: /api/v1/auth, products, transactions, orders, analytics     │
-│  Middleware: CORS, Helmet, compression, rate limiting, JWT auth      │
-│  Validation: Zod schemas                                            │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │ Prisma client
-                                ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                         Data Layer                                    │
-│  PostgreSQL                                                         │
-│  Prisma schema models: User, Warehouse, Product, Transaction, Order  │
-│  Common transactional operations via Prisma $transaction             │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                  Real-Time & Supporting Services                     │
-│  Redis for Socket.IO adapter                                        │
-│  stock:alert notifications to warehouse/admin rooms                │
-│  Logging, health checks, cache-backed websocket broadcasts           │
-└─────────────────────────────────────────────────────────────────────┘
+Browser
+  |
+  | HTTPS / REST (Axios)
+  | WebSocket or polling (Socket.IO)
+  v
+Frontend (React + Vite)
+  |
+  | /api/v1/*
+  v
+Express API
+  |
+  +--> Middleware: authentication, authorization, validation, logging
+  |
+  +--> Domain routes: auth, users, products, transactions, orders, analytics
+  |
+  +--> Prisma client
+  |      |
+  |      v
+  |     PostgreSQL
+  |
+  +--> Socket.IO
+         |
+         +--> Redis adapter (optional in production/multi-pod environments)
 ```
 
-## 3. Deployment Topology
+### Frontend responsibilities
 
-### Local development
+The frontend owns presentation and user interactions. It does not contain the authoritative inventory or authorization rules.
 
-- Docker Compose starts:
-  - PostgreSQL on port 5432
-  - Redis on port 6379
-- The backend runs locally with `tsx watch src/server.ts` and listens on port 4000.
-- The frontend runs with Vite and listens on port 5173.
+- React Router controls page navigation and route guards.
+- Zustand stores authentication state in browser storage.
+- TanStack Query caches API responses and refreshes data after mutations or alerts.
+- Axios adds the bearer token to API requests and redirects on a 401 response.
+- Socket.IO listens for stock alerts and invalidates affected query caches.
+- Recharts renders analytics, and Tailwind CSS provides styling.
 
-### Production-oriented deployment
+### Backend responsibilities
 
-The repository includes Kubernetes manifests under `k8s/deployment.yaml` for:
+The backend is the authoritative application layer.
 
-- Backend deployment with two replicas
-- Frontend deployment with two replicas
-- Load-balanced services
-- Ingress with TLS and WebSocket support
-- Horizontal pod autoscaling for the API layer
+- Express routes expose versioned REST endpoints under `/api/v1`.
+- Middleware validates authentication and role or warehouse permissions.
+- Zod validates mutation payloads and domain constraints.
+- Prisma performs database reads and writes.
+- Serializable Prisma transactions protect stock adjustments.
+- Socket.IO distributes stock alerts to authorized rooms.
 
-The architecture assumes an API host such as `api.agri.yourdomain.com` and a frontend host such as `agri.yourdomain.com`.
-
-## 4. Repository Layout
+## 3. Repository Structure
 
 ```text
 agri-inventory/
-├── README.md
-├── docker-compose.yml
-├── ARCHITECTURE.md
 ├── backend/
-│   ├── Dockerfile
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── prisma/
-│   │   ├── schema.prisma
-│   │   ├── seed.ts
-│   │   └── migrations/
-│   └── src/
-│       ├── app.ts
-│       ├── db.ts
-│       ├── server.ts
-│       ├── __tests__/
-│       ├── middleware/
-│       │   ├── auth.ts
-│       │   ├── errorHandler.ts
-│       │   └── logger.ts
-│       ├── routes/
-│       │   ├── analytics.ts
-│       │   ├── auth.ts
-│       │   ├── orders.ts
-│       │   ├── products.ts
-│       │   ├── transactions.ts
-│       │   └── users.ts
-│       └── socket/
-│           ├── alertService.ts
-│           └── socket.ts
+│   ├── src/
+│   │   ├── app.ts             Express middleware and route registration
+│   │   ├── server.ts          HTTP server and Socket.IO startup
+│   │   ├── db.ts              Shared Prisma client
+│   │   ├── middleware/        Authentication, logging, and error handling
+│   │   ├── routes/            REST resource modules
+│   │   ├── socket/            Socket.IO server and stock alert delivery
+│   │   └── __tests__/         API tests
+│   └── prisma/
+│       ├── schema.prisma      Database model and enums
+│       ├── seed.ts            Development seed data
+│       └── migrations/        Versioned schema migrations
 ├── frontend/
-│   ├── Dockerfile
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── vitest.config.ts
-│   ├── nginx.conf
 │   └── src/
-│       ├── App.tsx
-│       ├── components/
-│       ├── hooks/
-│       ├── pages/
-│       ├── services/
-│       ├── store/
-│       ├── types/
-│       └── utils/
+│       ├── components/        Layout and reusable UI
+│       ├── hooks/             Data and real-time hooks
+│       ├── pages/             Routed application screens
+│       ├── services/          Axios API client
+│       ├── store/             Zustand authentication state
+│       ├── types/             Shared TypeScript types
+│       └── utils/             Frontend utilities
 ├── k8s/
-│   └── deployment.yaml
-└── docker-compose.yml
+│   └── deployment.yaml        Kubernetes workload template
+├── docker-compose.yml         Local PostgreSQL and Redis services
+├── ARCHITECTURE.md            This document
+└── README.md                  Setup and operating guide
 ```
 
-## 5. Core Runtime Components
+## 4. Runtime Components
 
-### 5.1 Frontend
+### 4.1 Frontend application
 
-The frontend is a Vite React application using:
+The frontend is a Vite single-page application built with React and TypeScript.
 
-- React 18
-- TypeScript
-- React Router
-- TanStack Query for API data fetching and caching
-- Zustand for authentication persistence
-- Tailwind CSS for styling
-- Socket.IO client for real-time updates
-- Recharts for analytics visuals
+| Area | Implementation |
+|---|---|
+| Routing | React Router |
+| Server state | TanStack Query |
+| Authentication state | Zustand persisted in local storage |
+| HTTP client | Axios |
+| Real-time client | Socket.IO client |
+| Styling | Tailwind CSS |
+| Charts | Recharts |
+| PWA | Vite PWA plugin |
 
-Key routing in `frontend/src/App.tsx` exposes role-aware screens:
+Primary routes are:
 
-- `/login`
-- `/dashboard`
-- `/inventory`
-- `/transactions`
-- `/orders`
-- `/users` (admin only)
+| Route | Purpose |
+|---|---|
+| `/login` | Authentication and optional registration |
+| `/dashboard` | Role-aware operational summary |
+| `/inventory` | Product and stock management |
+| `/transactions` | Stock movement ledger |
+| `/orders` | Purchase and sales orders |
+| `/users` | User administration; restricted to admins |
 
-The application also installs a global stock alert listener via `useStockAlerts`, which subscribes to `stock:alert` socket events and pushes user-facing warnings or errors.
+In development, Vite proxies `/api` and `/socket.io` to `http://localhost:4000`. In production builds, API and Socket.IO origins default to the current origin unless `VITE_API_URL` is configured.
 
-### 5.2 Backend API
+### 4.2 Express API
 
-The backend bootstraps an Express application in `backend/src/app.ts` and starts an HTTP server in `backend/src/server.ts`.
+`backend/src/server.ts` creates an HTTP server from the Express app and attaches Socket.IO.
 
-It integrates the following middleware and route groups:
+The Express app in `backend/src/app.ts` applies:
 
-- Security headers (`helmet`)
-- Cross-origin requests (`cors`)
-- Response compression (`compression`)
-- JSON parsing and URL-encoded form parsing
-- HTTP logging via `morgan`
-- Global rate limiting on `/api`
-- Health check at `/health`
+- Helmet security headers
+- CORS configured with `CLIENT_URL`
+- JSON and URL-encoded request parsing
+- Gzip/deflate response compression
+- Morgan HTTP logging
+- An in-memory rate limiter for `/api`
+- A `/health` readiness/liveness endpoint
+- Domain route modules
+- JSON 404 and centralized error responses
 
-Route modules register domain resources:
+The API route groups are:
 
-- `auth.ts` — login, registration, JWT issuance, Google OAuth verification, user profile lookup
-- `products.ts` — product listing, warehouse-scoped reads, stock adjustments, archive behavior
-- `transactions.ts` — stock movement ledger queries
-- `orders.ts` — purchase/sales order creation and listing
-- `analytics.ts` — dashboard KPI aggregation and stock/category trend endpoints
-- `users.ts` — admin-only user and warehouse management
+| Route prefix | Responsibility |
+|---|---|
+| `/api/v1/auth` | Login, registration, Google sign-in, providers, and current user |
+| `/api/v1/users` | User and warehouse administration |
+| `/api/v1/products` | Product CRUD and stock adjustments |
+| `/api/v1/transactions` | Stock movement ledger |
+| `/api/v1/orders` | Purchase and sales order records and completion |
+| `/api/v1/analytics` | Dashboard, trends, categories, and low-stock data |
 
-### 5.3 Data Access Layer
+### 4.3 Prisma and PostgreSQL
 
-The database access layer is centrally managed in `backend/src/db.ts` via a singleton Prisma client.
+`backend/src/db.ts` creates and exports one shared Prisma client instance.
 
-This layer is responsible for:
+PostgreSQL is the system of record. Prisma migrations define the deployed schema, while `backend/prisma/seed.ts` provides initial development data.
 
-- Database connection management
-- Query execution
-- Transaction boundaries for stock changes and related ledger updates
-- Centralized configuration for development logging
+Database identifiers use UUIDs. Decimal values model quantities and monetary amounts to avoid floating-point precision loss.
 
-The Prisma schema defines the core inventory model graph:
+### 4.4 Redis and Socket.IO
 
-- `User` and `UserRole` with `ADMIN`, `MANAGER`, and `WAREHOUSE`
-- `Warehouse`
-- `Category`
-- `Supplier`
-- `Product`
-- `Transaction` and `TransactionType`
-- `Order`, `OrderItem`, and `OrderStatus`
+Redis is optional for a single backend process but is important when multiple API replicas receive requests.
 
-This schema supports business rules around role-based warehouse assignment, product stock movement, and order lifecycle tracking.
+The Socket.IO server:
 
-## 6. Business Domain and Core Processes
+- Accepts JWTs in `socket.handshake.auth.token`.
+- Reloads current user status and permissions from PostgreSQL.
+- Places admins in the `ADMIN` room.
+- Places warehouse users in `warehouse:<warehouseId>`.
+- Uses the Redis adapter when `REDIS_URL` is available.
+- Continues in single-node mode if Redis cannot be reached.
 
-### 6.1 Authentication and authorization
+The client reconnects indefinitely. On reconnect, it invalidates product and low-stock caches to recover missed state.
 
-Authentication uses JWTs signed with `JWT_SECRET` and issued from the backend after successful login or Google verification.
+## 5. Domain Model
 
-The auth flow includes:
+### 5.1 Core entities
 
-- Credential validation with `bcryptjs`
-- Password requirements and byte-length validation
-- Optional Google sign-in via Google OAuth ID token verification
-- Account creation with warehouse assignment
-- Admin-only user creation capabilities
+```text
+User ----> Warehouse
+  |
+  +------> Transaction
+  |
+  +------> Order
 
-Authorization is enforced in the middleware layer:
+Warehouse ----> Product
+Category -----> Product
+Supplier -----> Product
+                 |
+                 +--> Transaction
+                 |
+                 +--> OrderItem --> Order
+```
 
-- `authenticate` verifies the bearer token and loads the current user from the DB
-- `requireRole` restricts routes by role
-- `requireWarehouseAssignment` ensures a non-admin account is assigned to a warehouse
+| Entity | Purpose |
+|---|---|
+| `User` | Authenticated account, role, and optional warehouse assignment |
+| `Warehouse` | Operational location and product scope |
+| `Category` | Product classification |
+| `Supplier` | Source of purchase products |
+| `Product` | SKU, quantity, reorder settings, cost, price, and warehouse membership |
+| `Transaction` | Immutable stock movement audit record |
+| `Order` | Purchase or sales order header |
+| `OrderItem` | Product, quantity, and unit price on an order |
 
-This pattern ensures permission changes and deactivation take effect without waiting for JWT expiry.
+### 5.2 Roles and permissions
 
-### 6.2 Inventory and stock management
+| Role | Scope |
+|---|---|
+| `ADMIN` | Cross-warehouse access and administrative operations |
+| `MANAGER` | Assigned warehouse operations and product/order management |
+| `WAREHOUSE` | Assigned warehouse stock operations and read access |
 
-Products are the nucleus of the inventory domain. Product records include SKU, category, supplier, warehouse, unit measures, stock levels, reorder thresholds, cost, and pricing.
+Role names are stored in the `UserRole` Prisma enum. Admin routes are additionally protected by route middleware; warehouse and manager access is also restricted by warehouse membership in route queries.
 
-The stock update flow is transactional and carefully validates inventory movement:
+### 5.3 Inventory movements
 
-- `PUT /api/v1/products/:id/stock`
-- Reads the product and current quantity inside a Prisma transaction
-- Computes stock delta based on transaction type
-- Prevents negative stock
-- Writes the updated product quantity
-- Creates a matching transaction ledger entry
-- Emits a stock alert if the quantity reaches low or out-of-stock thresholds
+The `TransactionType` enum defines:
 
-This design keeps inventory counts and audit logs consistent even under concurrent requests.
+- `INBOUND` — stock received
+- `OUTBOUND` — stock dispatched
+- `ADJUSTMENT` — count correction
+- `RETURN` — customer or warehouse return
+- `DAMAGED` — stock written off
 
-### 6.3 Order processing
+Each successful movement creates a `Transaction` that records quantity, stock before and after, performer, optional order, and notes.
 
-Orders support two main types:
+## 6. Request and Data Flows
 
-- `PURCHASE` for supplier-driven inbound movements
-- `SALES` for customer or outbound order flows
+### 6.1 Authenticated API request
 
-Order creation validates:
+```text
+Browser
+  --> Axios adds Authorization: Bearer <JWT>
+  --> Express CORS/rate-limit/security middleware
+  --> authenticate loads current user from PostgreSQL
+  --> route role and warehouse guards
+  --> Zod input validation
+  --> Prisma operation
+  --> JSON response
+```
 
-- Required supplier for purchase orders
-- Warehouse restrictions for non-admin users
-- Product membership within the assigned warehouse
+Authorization does not rely only on JWT claims. The middleware reloads the user record for every protected request so role changes and account deactivation take effect immediately.
 
-Orders are created with item lines and total amount calculations, while the actual inventory ledger is managed through stock movements and product updates.
+### 6.2 Product stock adjustment
 
-### 6.4 Analytics and dashboards
+```text
+PUT /api/v1/products/:id/stock
+  --> authenticate and warehouse guard
+  --> Zod movement validation
+  --> serializable Prisma transaction
+      --> load product within warehouse scope
+      --> calculate quantity after movement
+      --> reject negative or ineffective adjustments
+      --> update product quantity
+      --> insert transaction ledger row
+  --> stock alert evaluation
+  --> Socket.IO room broadcast
+  --> JSON response
+```
 
-The analytics API aggregates operational KPIs from the database:
+This transaction prevents stock counts and ledger entries from becoming inconsistent. `P2034` serialization conflicts become HTTP 409 responses so clients can refresh and retry.
 
-- Total product count
+### 6.3 Order creation and completion
+
+The order API validates:
+
+- A supplier is present for purchase orders.
+- Every order has at least one item.
+- Quantity and unit price satisfy domain constraints.
+- Non-admin users add only active products from their assigned warehouse.
+
+An order stores its item lines and calculated `totalAmount`. Creating an order does not change inventory. Completing it through `POST /api/v1/orders/:id/complete` applies each line as an inbound movement for purchases or an outbound movement for sales, writes linked transaction records, and marks the order completed in one serializable database transaction. A sales completion that would make stock negative is rejected without completing the order. Re-completing an order is rejected to prevent duplicate movements.
+
+When a product is created with a nonzero starting quantity, the product row and a matching opening `INBOUND` transaction are created atomically. Products created with zero starting stock do not receive an opening movement.
+
+### 6.4 Analytics
+
+Analytics queries derive operational values from PostgreSQL:
+
+- Active product and order counts
 - Low-stock and out-of-stock counts
-- Active order count
-- Inventory value based on quantity × unit cost
-- Stock-by-category totals
-- Last-30-days transaction trend by inbound/outbound movement
-- Low-stock product list for alerts and dashboards
+- Inventory value as quantity multiplied by unit cost
+- Stock quantity grouped by category
+- Inbound and outbound quantity for the last 30 days
+- A bounded low-stock product list
 
-This makes analytical pages easier to maintain while keeping queries close to the business logic domain.
+Non-admin analytics queries include the user's warehouse scope.
 
-## 7. Real-Time Alerting and WebSocket Architecture
+## 7. Authentication and Authorization
 
-The application includes a websocket layer built on Socket.IO with an optional Redis adapter.
+### 7.1 JWT authentication
 
-Flow:
+Login and Google sign-in issue JWTs signed with `JWT_SECRET`. Protected REST requests use a bearer token, and protected Socket.IO connections use the same token in the connection handshake.
 
-1. A product stock change occurs
-2. `checkAndEmitAlerts` inspects the resulting quantity and reorder point
-3. A `stock:alert` event is emitted to:
-   - the `ADMIN` room
-   - the relevant warehouse room (`warehouse:<id>`)
-4. Frontend clients subscribed through `useStockAlerts` receive the event
-5. The UI invalidates product and analytics queries and shows a toast notification
+The backend verifies:
 
-This architecture supports real-time awareness across multiple connected browsers while remaining scoped to the relevant warehouse context.
+- Token signature and expiry
+- Presence of the user ID
+- Current user existence
+- Current active status
+- Warehouse assignment for non-admin users
 
-## 8. Security Model
+### 7.2 Google sign-in
 
-The system applies security at several layers:
+When configured, Google sign-in is verified by the backend through `google-auth-library`. The browser sends the Google credential to the API; the backend validates it with `GOOGLE_CLIENT_ID` and creates or loads the application user.
 
-- Transport security is expected via HTTPS in production and ingress configuration
-- Express `helmet` enforces strict security headers
-- `cors` allows a configured frontend origin
-- Rate limiting reduces abuse and brute-force attempts
-- JWT-based session verification protects routes
-- Role-based permissions restrict administrative functionality
-- Warehouse assignment prevents unassigned users from accessing warehouse-scoped data
-- Domain validation with Zod enforces payload shape and business constraints
-- Google OAuth verification is performed on the backend, not the browser
+### 7.3 Password security
 
-## 9. Data and Transaction Integrity
+Password accounts use bcrypt password hashes. The current implementation does not issue refresh tokens or maintain server-side login sessions.
 
-The application relies on Prisma transactions for critical stock updates. This is especially important because inventory counts and transaction history must remain consistent with one another.
+### 7.4 Authorization layers
 
-Key integrity principles:
+Authorization is enforced by several layers:
 
-- Inventory updates are atomic within a transaction
-- Transaction ledger entries are created alongside stock adjustments
-- Negative stock conditions are explicitly blocked
-- Product warehouse constraints are enforced at read and write time
-- Role and warehouse checks are performed both in middleware and route-level business logic
+1. Frontend route guards improve navigation and hide unavailable pages.
+2. Express authentication middleware verifies bearer tokens.
+3. Role middleware restricts admin or manager operations.
+4. Warehouse middleware requires non-admin accounts to have a warehouse.
+5. Route queries and mutations add warehouse predicates for resource isolation.
 
-## 10. Operational Notes
+Frontend checks are UX controls, not security boundaries.
 
-### Local setup
+## 8. Real-Time Architecture
 
-Use Docker Compose to stand up PostgreSQL and Redis, then run the backend and frontend separately.
+### 8.1 Alert flow
 
-### Database migrations
+```text
+Successful stock adjustment
+  --> inspect updated quantity and reorderPoint
+  --> create OUT_OF_STOCK or LOW_STOCK payload
+  --> emit "stock:alert"
+      --> to ADMIN room
+      --> to warehouse:<warehouseId> room
+  --> frontend displays toast
+  --> frontend invalidates product and analytics queries
+```
 
-The backend uses Prisma migrations for schema evolution. The project includes migration files under `backend/prisma/migrations` and a `seed.ts` script to load sample records.
+Socket rooms provide coarse authorization:
 
-### Health and observability
+- Admins receive all stock alerts.
+- Managers and warehouse users join their assigned warehouse room.
+- The Socket.IO server reloads the user and room membership on connection.
 
-The backend exposes a `/health` endpoint and logs HTTP requests through `morgan`, along with app-level logs from the logger middleware.
+The Redis adapter is required to share room broadcasts across separate backend processes or Kubernetes pods.
 
-### Production deployment patterns
+## 9. Infrastructure and Deployment
 
-The Kubernetes manifests in `k8s/deployment.yaml` are designed for:
+### 9.1 Local development
 
-- stateless backend and frontend replicas
-- secret-based configuration for database, Redis, and JWT settings
-- ingress-based routing with TLS termination
-- WebSocket compatibility via nginx upgrade headers
-- CPU-based autoscaling for the API tier
+Docker Compose starts infrastructure only:
 
-## 11. Design Summary
+| Service | Host port | Container port |
+|---|---:|---:|
+| PostgreSQL | `5433` | `5432` |
+| Redis | `6379` | `6379` |
 
-AgriInventory uses a classic three-tier application shape:
+Run the backend and frontend separately:
 
-- Presentation: React client with role-aware pages
-- Application: Express API with domain routes and policy enforcement
-- Persistence: PostgreSQL + Prisma with transactional inventory logic
+```bash
+cd backend
+npm ci
+npm run dev
 
-The design is optimized for:
+cd frontend
+npm ci
+npm run dev
+```
 
-- warehouse operations
-- clear role boundaries
-- inventory integrity
-- low-latency stock alerts
-- straightforward deployment in Docker and Kubernetes
+The backend default address is `http://localhost:4000`; the Vite default address is `http://localhost:5173`.
 
-This gives the project good maintainability for a small-to-medium operational inventory system while leaving room for later growth into advanced procurement, audit, and reporting features.
+### 9.2 Configuration
+
+Important environment variables include:
+
+| Variable | Component | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Backend | PostgreSQL connection string |
+| `REDIS_URL` | Backend | Redis and Socket.IO adapter connection |
+| `JWT_SECRET` | Backend | JWT signing and verification |
+| `CLIENT_URL` | Backend | Allowed CORS and Socket.IO origin |
+| `GOOGLE_CLIENT_ID` | Backend | Optional Google credential verification |
+| `PORT` | Backend | HTTP listener port |
+| `RATE_LIMIT_*` | Backend | API rate-limit configuration |
+| `VITE_API_URL` | Frontend build | Optional API and Socket.IO origin |
+
+Environment files and secrets must not be committed.
+
+### 9.3 Container deployment
+
+Dockerfiles are provided for the frontend and backend. The frontend container uses Nginx to serve the built SPA.
+
+The backend container runs the compiled Node.js entry point:
+
+```text
+npm run build --> dist/server.js
+npm start --> node dist/server.js
+```
+
+### 9.4 Kubernetes template
+
+`k8s/deployment.yaml` contains a deployment reference for:
+
+- Two backend replicas
+- Two frontend replicas
+- ClusterIP services
+- Ingress routing for frontend and API hosts
+- TLS configuration through cert-manager
+- WebSocket-oriented Nginx ingress annotations
+- Backend CPU HPA from 2 to 10 replicas
+
+The image names, domain names, secrets, ingress class, Redis provisioning, PostgreSQL provisioning, and DNS/TLS setup must be supplied for a specific environment. PostgreSQL and Redis are not provisioned by this manifest.
+
+## 10. Security and Reliability
+
+### Security controls
+
+- Helmet adds browser security headers.
+- CORS permits only the configured client origin.
+- API rate limiting reduces brute-force and abuse risk.
+- Passwords are bcrypt hashed.
+- JWTs protect REST and WebSocket entry points.
+- Backend authorization reloads current user state.
+- Zod validates API mutation payloads.
+- PostgreSQL warehouse predicates isolate assigned accounts.
+- Sensitive configuration is passed through environment variables.
+- Docker and Kubernetes examples keep secrets outside source code.
+
+### Reliability controls
+
+- Prisma transactions protect stock and ledger consistency.
+- Serializable stock updates detect concurrent writes.
+- Socket.IO reconnects and refreshes missed state on connection.
+- Redis cross-node delivery supports multiple API replicas.
+- PostgreSQL and Redis Compose services include health checks.
+- Kubernetes deployments use health probes and rolling updates.
+- Backend scaling is bounded by CPU HPA configuration.
+
+### Current limitations
+
+- API rate limiting is process-local; Redis-backed distributed rate limiting is not implemented.
+- Socket.IO Redis configuration depends on `REDIS_URL` at runtime.
+- Refresh-token revocation and server-side session management are not implemented.
+- Ingress annotations and image names are environment placeholders.
+- Order stock movements are applied when an authorized user explicitly completes an order, not when it is created.
+- The UI route guards do not replace backend authorization.
+
+## 11. Testing and Operations
+
+### Tests
+
+Backend and frontend projects use Vitest:
+
+```bash
+cd backend
+npm test
+npm run build
+
+cd frontend
+npm test
+npm run build
+```
+
+Backend tests cover API behavior. Frontend tests cover utility behavior.
+
+### Database operations
+
+```bash
+cd backend
+npm run db:migrate -- --name <migration-name>
+npm run seed
+npx prisma studio
+npx prisma migrate reset
+```
+
+Apply migrations before starting a new application version against an existing database.
+
+### Health checks
+
+The backend exposes:
+
+```text
+GET /health
+```
+
+It returns `{ "status": "ok", "ts": "<timestamp>" }`. Kubernetes uses this endpoint for readiness and liveness probes.
+
+### Shutdown behavior
+
+The HTTP server closes on `SIGTERM` before the Node.js process exits, allowing orchestrators to stop replicas gracefully.
+
+## 12. Known Boundaries and Evolution
+
+AgriInventory is a three-tier operational application:
+
+- **Presentation:** React SPA
+- **Application:** Express API and domain validation
+- **Persistence:** PostgreSQL and Prisma
+
+Future design work may consider:
+
+- Separate purchase and sales warehouse fulfillment rules
+- Refresh token rotation and server-side session revocation
+- Distributed API rate limiting
+- Structured metrics and tracing
+- Database and Redis StatefulSet or managed-service provisioning
+- CI/CD and environment-specific secret management
+- End-to-end and cross-service test coverage
+
+These concerns are not required for the current architecture and should be introduced when deployment and operational scale justify them.

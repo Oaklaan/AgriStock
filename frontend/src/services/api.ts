@@ -85,6 +85,8 @@ export const ordersApi = {
     api.get('/orders', { params }).then((r) => r.data),
   create: (data: any) =>
     api.post('/orders', data).then((r) => r.data),
+  complete: (id: string) =>
+    api.post(`/orders/${id}/complete`).then((r) => r.data),
 };
 
 // ── Analytics ─────────────────────────────────────────

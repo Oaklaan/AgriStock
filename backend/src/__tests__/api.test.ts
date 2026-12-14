@@ -5,9 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const mockedDb = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  product: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn() },
+  product: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn(), create: vi.fn() },
   transaction: { create: vi.fn() },
-  order: { create: vi.fn(), findMany: vi.fn() },
+  order: { create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
   $transaction: vi.fn(),
 }));
 
@@ -37,7 +37,10 @@ let currentUser: {
 };
 let stockProduct: { id: string; name: string; warehouseId: string; qtyOnHand: number; reorderPoint: number };
 let txProductUpdate: any;
+let txProductCreate: any;
 let txTransactionCreate: any;
+let txOrderFindUnique: any;
+let txOrderUpdate: any;
 
 function token(overrides: Record<string, unknown> = {}) {
   return jwt.sign({ id: currentUser.id, ...overrides }, process.env.JWT_SECRET!);
@@ -86,7 +89,10 @@ beforeEach(() => {
     reorderPoint: 3,
   };
   txProductUpdate = vi.fn(async ({ data }: { data: { qtyOnHand: number } }) => ({ ...stockProduct, ...data }));
+  txProductCreate = vi.fn(async ({ data }: { data: unknown }) => ({ id: 'new-product', ...data as object }));
   txTransactionCreate = vi.fn(async ({ data }: { data: unknown }) => data);
+  txOrderFindUnique = vi.fn(async () => null);
+  txOrderUpdate = vi.fn(async ({ data }: { data: unknown }) => data);
   const tx = {
     product: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; warehouseId?: string } }) =>
@@ -94,13 +100,49 @@ beforeEach(() => {
           ? stockProduct
           : null),
       update: txProductUpdate,
+      create: txProductCreate,
     },
     transaction: { create: txTransactionCreate },
+    order: {
+      findUnique: txOrderFindUnique,
+      update: txOrderUpdate,
+    },
   };
   mockedDb.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
 });
 
 describe('stock movements', () => {
+  it('creates an opening stock ledger entry with a newly stocked product', async () => {
+    const response = await request('/api/v1/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        sku: 'SEED-001',
+        name: 'Seed packet',
+        categoryId: '00000000-0000-4000-8000-000000000001',
+        supplierId: 'supplier-1',
+        warehouseId: 'warehouse-other',
+        unitOfMeasure: 'pcs',
+        qtyOnHand: 8,
+        unitCost: 2.5,
+      }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(txProductCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ qtyOnHand: 8, warehouseId: 'warehouse-a' }),
+    }));
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        type: 'INBOUND',
+        quantity: 8,
+        qtyBefore: 0,
+        qtyAfter: 8,
+        performedBy: 'manager-1',
+        notes: 'Opening stock',
+      }),
+    }));
+  });
+
   it('adds inbound stock and records matching before and after balances atomically', async () => {
     const response = await request('/api/v1/products/product-1/stock', {
       method: 'PUT',
@@ -161,6 +203,130 @@ describe('stock movements', () => {
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: 'Stock changed during this update. Refresh and try again.' });
+  });
+});
+
+describe('order completion', () => {
+  it('adds purchase quantities to inventory and records linked inbound transactions', async () => {
+    txOrderFindUnique.mockResolvedValue({
+      id: 'order-1',
+      orderNumber: 'ORD-1',
+      type: 'PURCHASE',
+      status: 'PROCESSING',
+      items: [{
+        productId: 'product-1',
+        quantity: 5,
+        unitPrice: 3,
+        product: { ...stockProduct },
+      }],
+    });
+
+    const response = await request('/api/v1/orders/order-1/complete', { method: 'POST' });
+
+    expect(response.status).toBe(200);
+    expect(txProductUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'product-1' },
+      data: { qtyOnHand: expect.anything() },
+    }));
+    expect(Number(txProductUpdate.mock.calls[0][0].data.qtyOnHand)).toBe(15);
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        type: 'INBOUND',
+        quantity: expect.anything(),
+        qtyBefore: expect.anything(),
+        qtyAfter: expect.anything(),
+        orderId: 'order-1',
+        performedBy: 'manager-1',
+      }),
+    }));
+    expect(txOrderUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'order-1' },
+      data: expect.objectContaining({ status: 'COMPLETED', completedAt: expect.any(Date) }),
+    }));
+  });
+
+  it('subtracts sales quantities from inventory and records linked outbound transactions', async () => {
+    txOrderFindUnique.mockResolvedValue({
+      id: 'order-1',
+      orderNumber: 'ORD-1',
+      type: 'SALES',
+      status: 'PROCESSING',
+      items: [{
+        productId: 'product-1',
+        quantity: 4,
+        unitPrice: 3,
+        product: { ...stockProduct },
+      }],
+    });
+
+    const response = await request('/api/v1/orders/order-1/complete', { method: 'POST' });
+
+    expect(response.status).toBe(200);
+    expect(Number(txProductUpdate.mock.calls[0][0].data.qtyOnHand)).toBe(6);
+    expect(txTransactionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ type: 'OUTBOUND', orderId: 'order-1', performedBy: 'manager-1' }),
+    }));
+  });
+
+  it('rejects a sales order that would create negative stock without completing it', async () => {
+    txOrderFindUnique.mockResolvedValue({
+      id: 'order-1',
+      orderNumber: 'ORD-1',
+      type: 'SALES',
+      status: 'PROCESSING',
+      items: [{
+        productId: 'product-1',
+        quantity: 11,
+        unitPrice: 3,
+        product: { ...stockProduct },
+      }],
+    });
+
+    const response = await request('/api/v1/orders/order-1/complete', { method: 'POST' });
+
+    expect(response.status).toBe(409);
+    expect(txProductUpdate).not.toHaveBeenCalled();
+    expect(txTransactionCreate).not.toHaveBeenCalled();
+    expect(txOrderUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not apply inventory movements a second time to a completed order', async () => {
+    txOrderFindUnique.mockResolvedValue({
+      id: 'order-1',
+      orderNumber: 'ORD-1',
+      type: 'PURCHASE',
+      status: 'COMPLETED',
+      items: [],
+    });
+
+    const response = await request('/api/v1/orders/order-1/complete', { method: 'POST' });
+
+    expect(response.status).toBe(409);
+    expect(txProductUpdate).not.toHaveBeenCalled();
+    expect(txTransactionCreate).not.toHaveBeenCalled();
+    expect(txOrderUpdate).not.toHaveBeenCalled();
+  });
+
+  it('prevents managers from completing orders containing another warehouse products', async () => {
+    txOrderFindUnique.mockResolvedValue({
+      id: 'order-1',
+      orderNumber: 'ORD-1',
+      type: 'PURCHASE',
+      status: 'PROCESSING',
+      items: [{
+        productId: 'product-other',
+        quantity: 5,
+        unitPrice: 3,
+        product: { ...stockProduct, id: 'product-other', warehouseId: 'warehouse-b' },
+      }],
+    });
+
+    const response = await request('/api/v1/orders/order-1/complete', { method: 'POST' });
+
+    expect(response.status).toBe(403);
+    expect(txProductUpdate).not.toHaveBeenCalled();
+    expect(txTransactionCreate).not.toHaveBeenCalled();
+    expect(txOrderUpdate).not.toHaveBeenCalled();
   });
 });
 
