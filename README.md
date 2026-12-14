@@ -1,176 +1,122 @@
-# AgriInventory — Full Stack Setup Guide
+# AgriInventory
 
-Agricultural Hardware Inventory Management System  
-Stack: React 18 + Vite · Node.js + Express · PostgreSQL · Redis · Socket.io · Docker
+AgriInventory is a full-stack agricultural hardware inventory management system for tracking stock, purchases, sales, suppliers, warehouses, users, transactions, and low-stock alerts.
 
----
+## Technology
+
+- Frontend: React 18, TypeScript, Vite, Tailwind CSS
+- Backend: Node.js, Express, TypeScript, Prisma
+- Data: PostgreSQL
+- Real-time: Redis, Socket.IO
+- Local infrastructure: Docker Compose
+
+## Features
+
+- Role-based access for Admin, Manager, and Warehouse users
+- Warehouse-scoped inventory and stock movements
+- Purchase and sales order management
+- Transaction history and analytics dashboards
+- Low-stock notifications
+- JWT and optional Google sign-in
+- Docker and Kubernetes deployment support
 
 ## Prerequisites
 
-Install these before starting:
+- Node.js 20+
+- Docker Desktop
+- Git
 
-| Tool | Version | Download |
-|------|---------|---------|
-| Node.js | 18+ | https://nodejs.org |
-| Docker Desktop | Latest | https://docker.com |
-| Git | Any | https://git-scm.com |
-| VS Code | Latest | https://code.visualstudio.com |
+## Local Setup
 
----
-
-## Step 1 — Clone & open in VS Code
+### 1. Clone and start infrastructure
 
 ```bash
-# Open the project folder in VS Code
-code agri-inventory
+git clone <repository-url>
+cd agri-inventory
+docker compose up -d
 ```
 
-Install recommended VS Code extensions when prompted:
-- ESLint
-- Prettier
-- Prisma
-- Docker
-- Thunder Client (API testing)
+This starts PostgreSQL on port `5432` and Redis on port `6379`.
 
----
-
-## Step 2 — Start infrastructure (PostgreSQL + Redis)
-
-```bash
-# From project root — starts DB + Redis in Docker
-docker-compose up -d
-
-# Verify containers are running
-docker ps
-# You should see: agri-postgres, agri-redis
-```
-
----
-
-## Step 3 — Set up the backend
+### 2. Configure and start the backend
 
 ```bash
 cd backend
-npm install
-
-# Copy env file and fill in values
+npm ci
 cp .env.example .env
-
-# Run database migrations (uses this backend's Prisma 5 CLI)
 npm run db:migrate -- --name init
-
-# Seed with sample agricultural products
 npm run seed
-
-# Start backend dev server (port 4000)
 npm run dev
 ```
 
-Backend is now running at http://localhost:4000  
-API docs available at http://localhost:4000/api-docs
+The API runs at `http://localhost:4000`. Its health endpoint is `http://localhost:4000/health`.
 
----
+Update `DATABASE_URL` in `backend/.env` if you change the Docker Compose database credentials.
 
-## Step 4 — Set up the frontend
+### 3. Configure and start the frontend
+
+Open another terminal:
 
 ```bash
-# Open a new terminal tab
 cd frontend
-npm install
-
-# Copy env file
+npm ci
 cp .env.example .env
-
-# Start frontend dev server (port 5173)
 npm run dev
 ```
 
-Frontend is now running at http://localhost:5173
+The frontend runs at `http://localhost:5173`.
 
----
+On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
 
-## Step 5 — Log in
+## Default Login
 
-Default admin credentials (seeded):
-- Email: `admin@agri.local`
-- Password: `Admin@1234`
+Seeded accounts:
 
-New users can create an account from the sign-in page. Public registration creates a
-Warehouse account assigned to the selected active warehouse; only an administrator
-can create Manager or Admin accounts.
+| Role | Email | Password |
+|------|-------|----------|
+| Admin | `admin@agri.local` | `Admin@1234` |
+| Warehouse | `warehouse@agri.local` | `Warehouse@1234` |
 
-### Enable Google sign-in
+## Google Sign-In
 
-1. Create a **Web application** OAuth client in Google Cloud Console.
-2. Add the frontend origin (for example, `http://localhost:5173`) as an authorized
-   JavaScript origin in the Google OAuth client.
-3. Set `GOOGLE_CLIENT_ID` in `backend/.env` to that client's ID and restart the API.
-   The sign-in page reads this public client ID from the backend; do not add a client
-   secret to the frontend.
-4. For OAuth test mode, add the Google accounts you want to use as test users in the
-   Google consent-screen settings.
-
-Google sign-in verifies the ID token on the backend. First-time Google users must
-select an active warehouse and are created with the Warehouse role.
-
----
-
-## Project Structure
-
-```
-agri-inventory/
-├── docker-compose.yml          # PostgreSQL + Redis
-├── frontend/                   # React 18 + Vite app
-│   ├── src/
-│   │   ├── components/         # UI components
-│   │   │   ├── layout/         # Navbar, Sidebar
-│   │   │   ├── inventory/      # Product table, forms
-│   │   │   ├── dashboard/      # Charts, KPI cards
-│   │   │   └── alerts/         # Stock alert toasts
-│   │   ├── hooks/              # useStockAlerts, useProducts
-│   │   ├── store/              # Zustand auth + UI store
-│   │   ├── services/           # Axios API client
-│   │   ├── types/              # TypeScript interfaces
-│   │   └── pages/              # Route pages
-│   └── vite.config.ts
-├── backend/
-│   ├── src/
-│   │   ├── routes/             # Express route handlers
-│   │   ├── services/           # Business logic
-│   │   ├── middleware/         # Auth, rate limit, error
-│   │   ├── socket/             # Socket.io setup + alerts
-│   │   └── server.ts           # Entry point
-│   ├── prisma/
-│   │   ├── schema.prisma       # Database schema
-│   │   └── seed.ts             # Sample data
-│   └── .env.example
-└── README.md
-```
-
----
+Google sign-in is optional. Create a Google OAuth Web client and add `http://localhost:5173` as an authorized JavaScript origin. Set `GOOGLE_CLIENT_ID` in `backend/.env`, then restart the backend.
 
 ## Common Commands
 
 ```bash
-# View database in browser (Prisma Studio)
-cd backend && npx prisma studio
+# Backend tests
+cd backend
+npm test
+npm run build
 
-# Reset database completely
-cd backend && npx prisma migrate reset
+# Frontend tests and build
+cd frontend
+npm test
+npm run build
 
-# Build for production
-cd frontend && npm run build
-cd backend && npm run build
+# Database tools
+cd backend
+npx prisma studio
+npx prisma migrate reset
 
-# Run all tests
-cd backend && npm test
+# Stop local infrastructure
+cd ..
+docker compose down
 ```
 
----
+## Project Structure
+
+```text
+agri-inventory/
+├── backend/          Express API, Prisma, tests
+├── frontend/         React/Vite application
+├── k8s/              Kubernetes deployment manifests
+├── docker-compose.yml PostgreSQL and Redis services
+└── ARCHITECTURE.md   Detailed system documentation
+```
 
 ## Deployment
 
-See `/deployment/` folder for:
-- `Dockerfile` (backend + frontend)
-- `k8s/` — Kubernetes manifests
-- `github-actions/` — CI/CD pipeline YAML
+Dockerfiles are included for both applications. Kubernetes manifests are available under `k8s/`; the deployment job in the GitHub Actions workflow remains commented until production infrastructure is ready.
+
+Keep `.env` and secrets out of Git. Use environment-specific secrets for databases, JWT signing, OAuth, Docker registries, and Kubernetes in deployed environments.
