@@ -158,12 +158,20 @@ jobs:
 
       - name: Run DB migrations
         run: |
+          set -euo pipefail
+          kubectl delete pod/prisma-migrate --ignore-not-found
           kubectl run prisma-migrate \
             --image=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.backend }}:${{ github.sha }} \
             --restart=Never \
             --env="DATABASE_URL=${{ secrets.DATABASE_URL }}" \
             --command -- npx prisma migrate deploy
-          kubectl wait --for=condition=complete --timeout=120s job/prisma-migrate || true
+          if ! kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/prisma-migrate --timeout=120s; then
+            kubectl logs pod/prisma-migrate || true
+            kubectl delete pod/prisma-migrate --ignore-not-found
+            exit 1
+          fi
+          kubectl logs pod/prisma-migrate
+          kubectl delete pod/prisma-migrate
 
       - name: Rolling deploy backend
         run: |
@@ -179,6 +187,9 @@ jobs:
 
       - name: Smoke test
         run: |
-          sleep 10
-          curl -f https://api.agri.yourdomain.com/health || \
-          (kubectl rollout undo deployment/agri-backend && exit 1)
+          if ! curl --fail --retry 12 --retry-delay 5 --retry-all-errors --connect-timeout 5 \
+            https://api.agri.yourdomain.com/health; then
+            kubectl rollout undo deployment/agri-backend
+            kubectl rollout undo deployment/agri-frontend
+            exit 1
+          fi
