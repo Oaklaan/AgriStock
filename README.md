@@ -51,7 +51,7 @@ npm run dev
 
 The API runs at `http://localhost:4000`. Its health endpoint is `http://localhost:4000/health`.
 
-Update `DATABASE_URL` in `backend/.env` if you change the Docker Compose database credentials.
+Set `POSTGRES_PASSWORD` in a local `.env` file before starting Docker Compose, and use the same credentials in `backend/.env`. Never commit either environment file.
 
 ### 3. Configure and start the frontend
 

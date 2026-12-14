@@ -6,9 +6,9 @@ services:
     container_name: agri-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: agri_inventory
-      POSTGRES_USER: agri_user
-      POSTGRES_PASSWORD: 6199
+      POSTGRES_DB: ${POSTGRES_DB:-agri_inventory}
+      POSTGRES_USER: ${POSTGRES_USER:-agri_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
     ports:
       - '5432:5432'
     volumes:
