@@ -114,82 +114,74 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # ── 3. Deploy to Kubernetes ──────────────────────────
-  deploy:
-    name: Deploy
-    runs-on: ubuntu-latest
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    environment: production
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Normalize image names
-        id: normalize_images
-        run: |
-          repository="${GITHUB_REPOSITORY,,}"
-          echo "backend=$repository/backend" >> "$GITHUB_OUTPUT"
-          echo "frontend=$repository/frontend" >> "$GITHUB_OUTPUT"
-
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v5
-
-      - name: Configure kubeconfig
-        env:
-          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$KUBE_CONFIG" ]]; then
-            echo "::error::KUBE_CONFIG is not configured in the production environment."
-            exit 1
-          fi
-          mkdir -p "$HOME/.kube"
-          config_path="$HOME/.kube/config"
-          if ! printf '%s' "$KUBE_CONFIG" | base64 --decode > "$config_path" 2>/dev/null || \
-            ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null 2>&1; then
-            printf '%s' "$KUBE_CONFIG" > "$config_path"
-          fi
-          chmod 600 "$config_path"
-          if ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null; then
-            echo "::error::KUBE_CONFIG must be raw kubeconfig YAML or its Base64 encoding, with a current context."
-            exit 1
-          fi
-
-      - name: Run DB migrations
-        run: |
-          set -euo pipefail
-          kubectl delete pod/prisma-migrate --ignore-not-found
-          kubectl run prisma-migrate \
-            --image=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.backend }}:${{ github.sha }} \
-            --restart=Never \
-            --env="DATABASE_URL=${{ secrets.DATABASE_URL }}" \
-            --command -- npx prisma migrate deploy
-          if ! kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/prisma-migrate --timeout=120s; then
-            kubectl logs pod/prisma-migrate || true
-            kubectl delete pod/prisma-migrate --ignore-not-found
-            exit 1
-          fi
-          kubectl logs pod/prisma-migrate
-          kubectl delete pod/prisma-migrate
-
-      - name: Rolling deploy backend
-        run: |
-          kubectl set image deployment/agri-backend \
-            backend=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.backend }}:${{ github.sha }}
-          kubectl rollout status deployment/agri-backend --timeout=180s
-
-      - name: Rolling deploy frontend
-        run: |
-          kubectl set image deployment/agri-frontend \
-            frontend=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.frontend }}:${{ github.sha }}
-          kubectl rollout status deployment/agri-frontend --timeout=120s
-
-      - name: Smoke test
-        run: |
-          if ! curl --fail --retry 12 --retry-delay 5 --retry-all-errors --connect-timeout 5 \
-            https://api.agri.yourdomain.com/health; then
-            kubectl rollout undo deployment/agri-backend
-            kubectl rollout undo deployment/agri-frontend
-            exit 1
-          fi
+  # ── 3. Deploy to Kubernetes (enable when a cluster is ready) ──
+  # deploy:
+  #   name: Deploy
+  #   runs-on: ubuntu-latest
+  #   needs: build
+  #   if: github.ref == 'refs/heads/main'
+  #   environment: production
+  #
+  #   steps:
+  #     - uses: actions/checkout@v5
+  #
+  #     - name: Normalize image names
+  #       id: normalize_images
+  #       run: |
+  #         repository="${GITHUB_REPOSITORY,,}"
+  #         echo "backend=$repository/backend" >> "$GITHUB_OUTPUT"
+  #         echo "frontend=$repository/frontend" >> "$GITHUB_OUTPUT"
+  #
+  #     - name: Set up kubectl
+  #       uses: azure/setup-kubectl@v5
+  #
+  #     - name: Configure kubeconfig
+  #       env:
+  #         KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+  #       run: |
+  #         set -euo pipefail
+  #         if [[ -z "$KUBE_CONFIG" ]]; then
+  #           echo "::error::KUBE_CONFIG is not configured in the production environment."
+  #           exit 1
+  #         fi
+  #         mkdir -p "$HOME/.kube"
+  #         config_path="$HOME/.kube/config"
+  #         if ! printf '%s' "$KUBE_CONFIG" | base64 --decode > "$config_path" 2>/dev/null || \
+  #           ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null 2>&1; then
+  #           printf '%s' "$KUBE_CONFIG" > "$config_path"
+  #         fi
+  #         chmod 600 "$config_path"
+  #         if ! kubectl config view --kubeconfig="$config_path" --minify >/dev/null; then
+  #           echo "::error::KUBE_CONFIG must be raw kubeconfig YAML or Base64."
+  #           exit 1
+  #         fi
+  #
+  #     - name: Run DB migrations
+  #       run: |
+  #         set -euo pipefail
+  #         kubectl delete pod/prisma-migrate --ignore-not-found
+  #         kubectl run prisma-migrate \
+  #           --image=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.backend }}:${{ github.sha }} \
+  #           --restart=Never \
+  #           --env="DATABASE_URL=${{ secrets.DATABASE_URL }}" \
+  #           --command -- npx prisma migrate deploy
+  #         kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/prisma-migrate --timeout=120s
+  #         kubectl logs pod/prisma-migrate
+  #         kubectl delete pod/prisma-migrate
+  #
+  #     - name: Rolling deploy backend
+  #       run: |
+  #         kubectl set image deployment/agri-backend \
+  #           backend=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.backend }}:${{ github.sha }}
+  #         kubectl rollout status deployment/agri-backend --timeout=180s
+  #
+  #     - name: Rolling deploy frontend
+  #       run: |
+  #         kubectl set image deployment/agri-frontend \
+  #           frontend=${{ env.REGISTRY }}/${{ steps.normalize_images.outputs.frontend }}:${{ github.sha }}
+  #         kubectl rollout status deployment/agri-frontend --timeout=120s
+  #
+  #     - name: Smoke test
+  #       run: |
+  #         curl --fail --retry 12 --retry-delay 5 --retry-all-errors --connect-timeout 5 \
+  #           https://api.agri.yourdomain.com/health
