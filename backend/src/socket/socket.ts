@@ -30,6 +30,11 @@ export async function initSocket(httpServer: http.Server) {
   try {
     const pubClient = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
     const subClient = pubClient.duplicate();
+    const handleRedisError = (err: Error) => {
+      logger.warn(`Redis connection error: ${err.message}`);
+    };
+    pubClient.on('error', handleRedisError);
+    subClient.on('error', handleRedisError);
     await Promise.all([
       new Promise<void>(res => pubClient.once('ready', res)),
       new Promise<void>(res => subClient.once('ready', res)),
