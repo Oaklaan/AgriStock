@@ -116,6 +116,7 @@ export interface Order {
   supplierId?: string;
   createdBy: string;
   totalAmount: number;
+  hasPaymentProof?: boolean;
   notes?: string;
   expectedAt?: string;
   completedAt?: string;

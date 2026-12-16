@@ -234,7 +234,7 @@ Supplier -----> Product
 | `Supplier` | Source of purchase products |
 | `Product` | SKU, quantity, reorder settings, cost, price, and warehouse membership |
 | `Transaction` | Immutable stock movement audit record |
-| `Order` | Purchase or sales order header |
+| `Order` | Purchase or sales order header, including an optional payment-proof storage key |
 | `OrderItem` | Product, quantity, and unit price on an order |
 
 ### 5.2 Roles and permissions
@@ -305,6 +305,8 @@ The order API validates:
 - Non-admin users add only active products from their assigned warehouse.
 
 An order stores its item lines and calculated `totalAmount`. Creating an order does not change inventory. Completing it through `POST /api/v1/orders/:id/complete` applies each line as an inbound movement for purchases or an outbound movement for sales, writes linked transaction records, and marks the order completed in one serializable database transaction. A sales completion that would make stock negative is rejected without completing the order. Re-completing an order is rejected to prevent duplicate movements.
+
+Purchase-order creation requires a JPEG, PNG, or WebP payment photo up to 5 MB. The private file is stored under `PAYMENT_PROOF_DIR` (default `backend/uploads/payment-proofs`), while PostgreSQL stores only its generated storage key. Sales orders do not accept a payment photo.
 
 When a product is created with a nonzero starting quantity, the product row and a matching opening `INBOUND` transaction are created atomically. Products created with zero starting stock do not receive an opening movement.
 
@@ -414,6 +416,7 @@ Important environment variables include:
 | `JWT_SECRET` | Backend | JWT signing and verification |
 | `CLIENT_URL` | Backend | Allowed CORS and Socket.IO origin |
 | `GOOGLE_CLIENT_ID` | Backend | Optional Google credential verification |
+| `PAYMENT_PROOF_DIR` | Backend | Directory for private purchase payment photos |
 | `PORT` | Backend | HTTP listener port |
 | `RATE_LIMIT_*` | Backend | API rate-limit configuration |
 | `VITE_API_URL` | Frontend build | Optional API and Socket.IO origin |
@@ -476,6 +479,7 @@ The image names, domain names, secrets, ingress class, Redis provisioning, Postg
 - Socket.IO Redis configuration depends on `REDIS_URL` at runtime.
 - Refresh-token revocation and server-side session management are not implemented.
 - Ingress annotations and image names are environment placeholders.
+- Payment-proof files need durable shared storage and a configured `PAYMENT_PROOF_DIR` when running multiple backend replicas.
 - Order stock movements are applied when an authorized user explicitly completes an order, not when it is created.
 - The UI route guards do not replace backend authorization.
 

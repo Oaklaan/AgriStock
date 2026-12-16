@@ -167,18 +167,19 @@ enum TransactionType {
 // ─────────────────────────────────────────────
 
 model Order {
-  id          String      @id @default(uuid())
-  orderNumber String      @unique @map("order_number")
-  type        OrderType
-  status      OrderStatus @default(PENDING)
-  supplierId  String?     @map("supplier_id")
-  createdBy   String      @map("created_by")
-  totalAmount Decimal     @default(0) @map("total_amount") @db.Decimal(12, 2)
-  notes       String?
-  expectedAt  DateTime?   @map("expected_at")
-  completedAt DateTime?   @map("completed_at")
-  createdAt   DateTime    @default(now()) @map("created_at")
-  updatedAt   DateTime    @updatedAt @map("updated_at")
+  id              String      @id @default(uuid())
+  orderNumber     String      @unique @map("order_number")
+  type            OrderType
+  status          OrderStatus @default(PENDING)
+  supplierId      String?     @map("supplier_id")
+  paymentProofKey String?     @map("payment_proof_key")
+  createdBy       String      @map("created_by")
+  totalAmount     Decimal     @default(0) @map("total_amount") @db.Decimal(12, 2)
+  notes           String?
+  expectedAt      DateTime?   @map("expected_at")
+  completedAt     DateTime?   @map("completed_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
 
   supplier     Supplier?     @relation(fields: [supplierId], references: [id])
   createdByUser User         @relation(fields: [createdBy], references: [id])

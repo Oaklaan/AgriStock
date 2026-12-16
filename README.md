@@ -54,6 +54,8 @@ npm run dev
 The API runs at `http://localhost:4000`. Its health endpoint is `http://localhost:4000/health`.
 
 Set `POSTGRES_PASSWORD` in a local `.env` file before starting Docker Compose, and use the same credentials in `backend/.env`. Never commit either environment file.
+Purchase-order payment photos are stored under `backend/uploads/payment-proofs` by default; PostgreSQL stores the generated file key. Set `PAYMENT_PROOF_DIR` to a durable shared directory for deployments, especially when running multiple backend replicas.
+Run `npm run db:migrate` from `backend` to apply pending database migrations.
 
 ### 3. Configure and start the frontend
 

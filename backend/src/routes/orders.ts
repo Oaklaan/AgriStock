@@ -6,6 +6,12 @@ import { prisma } from '../db';
 import { authenticate, requireRole, requireWarehouseAssignment, AuthRequest } from '../middleware/auth';
 import { checkAndEmitAlerts } from '../socket/alertService';
 import { getIO } from '../socket/socket';
+import {
+  getPaymentProofPath,
+  isValidPaymentProof,
+  receivePaymentProof,
+  removePaymentProof,
+} from '../utils/paymentProof';
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
@@ -36,7 +42,43 @@ ordersRouter.get('/', async (req: AuthRequest, res, next) => {
       take: Number(limit),
       orderBy: { createdAt: 'desc' },
     });
-    res.json(orders);
+    res.json(orders.map((order) => {
+      const { paymentProofKey, ...orderDetails } = order;
+      return { ...orderDetails, hasPaymentProof: Boolean(paymentProofKey) };
+    }));
+  } catch (err) { next(err); }
+});
+
+ordersRouter.get('/:id/payment-proof', async (req: AuthRequest, res, next) => {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      select: {
+        paymentProofKey: true,
+        items: { select: { product: { select: { warehouseId: true } } } },
+      },
+    });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (req.user!.role !== 'ADMIN' && order.items.some(
+      (item: { product: { warehouseId: string } }) => item.product.warehouseId !== req.user!.warehouseId
+    )) {
+      return res.status(403).json({ error: 'Order is outside your assigned warehouse' });
+    }
+    if (!order.paymentProofKey) return res.status(404).json({ error: 'No payment proof is attached to this order' });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.sendFile(getPaymentProofPath(order.paymentProofKey), (error) => {
+      if (!error) return;
+      if (res.headersSent) {
+        next(error);
+        return;
+      }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        res.status(404).json({ error: 'Payment proof file not found' });
+        return;
+      }
+      next(error);
+    });
   } catch (err) { next(err); }
 });
 
@@ -61,9 +103,32 @@ const createOrderSchema = z.object({
   }
 });
 
-ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res, next) => {
+ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), receivePaymentProof, async (req: AuthRequest, res, next) => {
+  let orderCreated = false;
   try {
-    const data = createOrderSchema.parse(req.body);
+    const body = { ...req.body };
+    if (typeof body.items === 'string') {
+      try {
+        body.items = JSON.parse(body.items);
+      } catch {
+        if (req.file) await removePaymentProof(req.file.filename);
+        return res.status(400).json({ error: 'Order items must be valid JSON' });
+      }
+    }
+
+    const data = createOrderSchema.parse(body);
+    if (data.type === 'PURCHASE' && !req.file) {
+      return res.status(400).json({ error: 'A payment photo is required for purchase orders' });
+    }
+    if (data.type === 'SALES' && req.file) {
+      await removePaymentProof(req.file.filename);
+      return res.status(400).json({ error: 'Payment photos are only accepted for purchase orders' });
+    }
+    if (req.file && !(await isValidPaymentProof(req.file))) {
+      await removePaymentProof(req.file.filename);
+      return res.status(400).json({ error: 'Uploaded file is not a valid JPEG, PNG, or WebP image' });
+    }
+
     if (req.user!.role !== 'ADMIN') {
       const warehouseProducts = await prisma.product.findMany({
         where: {
@@ -74,6 +139,7 @@ ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest,
         select: { id: true },
       });
       if (warehouseProducts.length !== new Set(data.items.map((item) => item.productId)).size) {
+        if (req.file) await removePaymentProof(req.file.filename);
         return res.status(403).json({ error: 'Orders can only include active products from your assigned warehouse' });
       }
     }
@@ -86,6 +152,7 @@ ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest,
         orderNumber,
         type: data.type,
         supplierId: data.supplierId,
+        paymentProofKey: req.file?.filename,
         createdBy: req.user!.id,
         totalAmount,
         notes: data.notes,
@@ -94,9 +161,21 @@ ordersRouter.post('/', requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest,
       },
       include: { items: true },
     });
+    orderCreated = true;
 
-    res.status(201).json(order);
-  } catch (err) { next(err); }
+    const { paymentProofKey, ...orderDetails } = order;
+    res.status(201).json({ ...orderDetails, hasPaymentProof: Boolean(paymentProofKey) });
+  } catch (error) {
+    if (req.file && !orderCreated) {
+      try {
+        await removePaymentProof(req.file.filename);
+      } catch (cleanupError) {
+        next(cleanupError);
+        return;
+      }
+    }
+    next(error);
+  }
 });
 
 // POST /api/v1/orders/:id/complete

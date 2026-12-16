@@ -4,10 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { ordersApi, productsApi } from '../services/api';
 import { format } from 'date-fns';
-import { Check, Plus, ShoppingCart, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Check, Image, Plus, ShoppingCart, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { FormEvent } from 'react';
-import type { Order, OrderStatus, Product } from '../types';
+import type { Order, OrderStatus, Product, Supplier } from '../types';
 import { useAuthStore } from '../store/authStore';
 
 const HEADER_IMG = 'https://images.unsplash.com/photo-1601584115197-04ecc0da31d7?w=1400&q=70&auto=format&fit=crop';
@@ -29,15 +29,21 @@ interface DraftOrderItem {
 interface CreateOrderData {
   type: 'PURCHASE' | 'SALES';
   supplierId?: string;
+  paymentPhoto?: File;
   notes?: string;
   expectedAt?: string;
   items: { productId: string; quantity: number; unitPrice: number }[];
 }
 
+const MAX_PAYMENT_PHOTO_SIZE = 5 * 1024 * 1024;
+
 function NewOrderModal({
   products,
   productsLoading,
   productsError,
+  suppliers,
+  suppliersLoading,
+  suppliersError,
   isPending,
   onClose,
   onSubmit,
@@ -45,29 +51,29 @@ function NewOrderModal({
   products: Product[];
   productsLoading: boolean;
   productsError: boolean;
+  suppliers: Supplier[];
+  suppliersLoading: boolean;
+  suppliersError: boolean;
   isPending: boolean;
   onClose: () => void;
   onSubmit: (data: CreateOrderData) => void;
 }) {
   const [type, setType] = useState<'PURCHASE' | 'SALES'>('PURCHASE');
   const [supplierId, setSupplierId] = useState('');
+  const [paymentPhoto, setPaymentPhoto] = useState<File | null>(null);
   const [expectedAt, setExpectedAt] = useState('');
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<DraftOrderItem[]>([
     { productId: '', quantity: '1', unitPrice: '' },
   ]);
 
-  const suppliers = Array.from(new Map(
-    products
-      .filter((product) => product.supplier)
-      .map((product) => [product.supplier!.id, product.supplier!])
-  ).values());
   const availableProducts = products.filter((product) =>
     type !== 'PURCHASE' || !supplierId || product.supplierId === supplierId
   );
 
   const changeType = (nextType: 'PURCHASE' | 'SALES') => {
     setType(nextType);
+    if (nextType === 'SALES') setPaymentPhoto(null);
     setItems((current) => current.map((item) => {
       const product = products.find((candidate) => candidate.id === item.productId);
       return {
@@ -110,6 +116,7 @@ function NewOrderModal({
     onSubmit({
       type,
       ...(type === 'PURCHASE' && supplierId ? { supplierId } : {}),
+      ...(type === 'PURCHASE' && paymentPhoto ? { paymentPhoto } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
       ...(expectedAt ? { expectedAt: new Date(`${expectedAt}T00:00:00`).toISOString() } : {}),
       items: items.map((item) => ({
@@ -170,9 +177,12 @@ function NewOrderModal({
                   onChange={(event) => changeSupplier(event.target.value)}
                   className="input"
                   required
+                  disabled={suppliersLoading || suppliersError}
                   style={{ display: 'block', marginTop: 6 }}
                 >
-                  <option value="">Select a supplier</option>
+                  <option value="">
+                    {suppliersLoading ? 'Loading suppliers…' : suppliersError ? 'Could not load suppliers' : 'Select a supplier'}
+                  </option>
                   {suppliers.map((supplier) => (
                     <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
                   ))}
@@ -180,6 +190,33 @@ function NewOrderModal({
               </label>
             )}
           </div>
+
+          {type === 'PURCHASE' && (
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--sand)' }}>
+              Payment photo *
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                required
+                onChange={(event) => setPaymentPhoto(event.target.files?.[0] ?? null)}
+                className="input"
+                style={{ display: 'block', marginTop: 6 }}
+              />
+              <span style={{ display: 'block', marginTop: 5, fontSize: 11, fontWeight: 400 }}>
+                Upload a payment screenshot or photo (JPEG, PNG, or WebP; up to 5 MB).
+              </span>
+              {paymentPhoto && (
+                <span style={{ display: 'block', marginTop: 4, fontSize: 11, fontWeight: 400 }}>
+                  {paymentPhoto.name} ({(paymentPhoto.size / 1024 / 1024).toFixed(2)} MB)
+                </span>
+              )}
+              {paymentPhoto && paymentPhoto.size > MAX_PAYMENT_PHOTO_SIZE && (
+                <span role="alert" style={{ display: 'block', marginTop: 4, color: '#e88878' }}>
+                  The payment photo must be 5 MB or smaller.
+                </span>
+              )}
+            </label>
+          )}
 
           {items.map((item, index) => (
             <div key={index} style={{ padding: 14, borderRadius: 12, border: '1px solid rgba(255,255,255,0.1)' }}>
@@ -263,8 +300,14 @@ function NewOrderModal({
           {!productsLoading && !productsError && products.length === 0 && (
             <p role="alert" style={{ fontSize: 12, color: '#e88878' }}>Add a product to inventory before creating an order.</p>
           )}
-          {type === 'PURCHASE' && !productsLoading && suppliers.length === 0 && (
-            <p role="alert" style={{ fontSize: 12, color: '#e88878' }}>No suppliers are available for your products.</p>
+          {type === 'PURCHASE' && !suppliersLoading && !suppliersError && suppliers.length === 0 && (
+            <p role="alert" style={{ fontSize: 12, color: '#e88878' }}>No suppliers are available. Add a supplier before creating a purchase order.</p>
+          )}
+          {type === 'PURCHASE' && suppliersError && (
+            <p role="alert" style={{ fontSize: 12, color: '#e88878' }}>Could not load suppliers. Please close and try again.</p>
+          )}
+          {type === 'PURCHASE' && supplierId && !productsLoading && !productsError && availableProducts.length === 0 && (
+            <p role="alert" style={{ fontSize: 12, color: '#e88878' }}>No products are linked to this supplier in your inventory.</p>
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
@@ -296,7 +339,20 @@ function NewOrderModal({
             <button
               type="submit"
               className="btn-primary"
-              disabled={isPending || productsLoading || productsError || products.length === 0 || (type === 'PURCHASE' && !supplierId)}
+              disabled={
+                isPending ||
+                productsLoading ||
+                productsError ||
+                products.length === 0 ||
+                (type === 'PURCHASE' && (
+                  suppliersLoading ||
+                  suppliersError ||
+                  !supplierId ||
+                  availableProducts.length === 0 ||
+                  !paymentPhoto ||
+                  paymentPhoto.size > MAX_PAYMENT_PHOTO_SIZE
+                ))
+              }
               style={{ flex: 1, justifyContent: 'center' }}
             >
               {isPending ? 'Creating order…' : 'Create order'}
@@ -328,7 +384,13 @@ export function OrdersPage() {
     queryFn: () => productsApi.list({ limit: 1000 }),
     enabled: isCreateOpen,
   });
+  const { data: productOptions, isLoading: suppliersLoading, isError: suppliersError } = useQuery({
+    queryKey: ['products', 'options'],
+    queryFn: productsApi.options,
+    enabled: isCreateOpen,
+  });
   const products: Product[] = productsResponse?.data ?? [];
+  const suppliers: Supplier[] = productOptions?.suppliers ?? [];
 
   const createOrder = useMutation({
     mutationFn: (data: CreateOrderData) => ordersApi.create(data),
@@ -368,6 +430,23 @@ export function OrdersPage() {
       toast.error(message || 'Failed to complete order');
     },
   });
+
+  const viewPaymentProof = async (orderId: string) => {
+    const proofWindow = window.open('about:blank', '_blank');
+    if (!proofWindow) {
+      toast.error('Allow pop-ups to view the payment photo');
+      return;
+    }
+
+    try {
+      const url = URL.createObjectURL(await ordersApi.paymentProof(orderId));
+      proofWindow.location.href = url;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      proofWindow.close();
+      toast.error('Could not load the payment photo');
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -411,13 +490,13 @@ export function OrdersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                {['Order #','Type','Status','Supplier','Items','Total amount','Created','Expected','Actions'].map(h => <th key={h}>{h}</th>)}
+                {['Order #','Type','Status','Supplier','Items','Total amount','Created','Expected','Payment proof','Actions'].map(h => <th key={h}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {isLoading
                 ? Array.from({ length: 6 }).map((_, i) => (
-                    <tr key={i}>{Array.from({ length: 9 }).map((_, j) => (
+                    <tr key={i}>{Array.from({ length: 10 }).map((_, j) => (
                       <td key={j}><div className="skeleton" style={{ height: 13, width: j === 0 ? 100 : 70 }} /></td>
                     ))}</tr>
                   ))
@@ -439,6 +518,18 @@ export function OrdersPage() {
                       <td style={{ fontSize: 12, color: 'var(--sand)' }}>{format(new Date(order.createdAt), 'dd MMM yy')}</td>
                       <td style={{ fontSize: 12, color: 'var(--sand)' }}>{order.expectedAt ? format(new Date(order.expectedAt), 'dd MMM yy') : '—'}</td>
                       <td>
+                        {order.hasPaymentProof ? (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => viewPaymentProof(order.id)}
+                            style={{ padding: '6px 9px', fontSize: 11, whiteSpace: 'nowrap' }}
+                          >
+                            <Image size={13} /> View
+                          </button>
+                        ) : '—'}
+                      </td>
+                      <td>
                         {role !== 'WAREHOUSE' && !['COMPLETED', 'CANCELLED'].includes(order.status) && (
                           <button
                             type="button"
@@ -455,7 +546,7 @@ export function OrdersPage() {
                   ))
               }
               {!isLoading && (orders as Order[]).length === 0 && (
-                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--sand)', opacity: 0.5 }}>
+                <tr><td colSpan={10} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--sand)', opacity: 0.5 }}>
                   <ShoppingCart size={32} style={{ margin: '0 auto 8px', display: 'block', opacity: 0.3 }} />
                   No orders found
                 </td></tr>
@@ -469,6 +560,9 @@ export function OrdersPage() {
           products={products}
           productsLoading={productsLoading}
           productsError={productsError}
+          suppliers={suppliers}
+          suppliersLoading={suppliersLoading}
+          suppliersError={suppliersError}
           isPending={createOrder.isPending}
           onClose={() => setIsCreateOpen(false)}
           onSubmit={(data) => createOrder.mutate(data)}

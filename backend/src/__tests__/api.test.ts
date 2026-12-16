@@ -1,6 +1,9 @@
 import express from 'express';
 import http from 'http';
 import jwt from 'jsonwebtoken';
+import { mkdtemp, rm } from 'fs/promises';
+import os from 'os';
+import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockedDb = vi.hoisted(() => ({
@@ -41,6 +44,8 @@ let txProductCreate: any;
 let txTransactionCreate: any;
 let txOrderFindUnique: any;
 let txOrderUpdate: any;
+let paymentProofDirectory = '';
+let previousPaymentProofDirectory: string | undefined;
 
 function token(overrides: Record<string, unknown> = {}) {
   return jwt.sign({ id: currentUser.id, ...overrides }, process.env.JWT_SECRET!);
@@ -49,7 +54,9 @@ function token(overrides: Record<string, unknown> = {}) {
 async function request(path: string, init: RequestInit = {}, userToken = token()) {
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${userToken}`);
-  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+  if (init.body && !(init.body instanceof FormData) && !headers.has('content-type')) {
+    headers.set('content-type', 'application/json');
+  }
   return fetch(`${baseUrl}${path}`, {
     ...init,
     headers,
@@ -58,6 +65,9 @@ async function request(path: string, init: RequestInit = {}, userToken = token()
 
 beforeAll(async () => {
   process.env.JWT_SECRET = 'vitest-only-secret-that-is-long-enough';
+  previousPaymentProofDirectory = process.env.PAYMENT_PROOF_DIR;
+  paymentProofDirectory = await mkdtemp(path.join(os.tmpdir(), 'agri-payment-proof-'));
+  process.env.PAYMENT_PROOF_DIR = paymentProofDirectory;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Test server did not bind a TCP port');
@@ -66,6 +76,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await rm(paymentProofDirectory, { recursive: true, force: true });
+  if (previousPaymentProofDirectory === undefined) delete process.env.PAYMENT_PROOF_DIR;
+  else process.env.PAYMENT_PROOF_DIR = previousPaymentProofDirectory;
 });
 
 beforeEach(() => {
@@ -369,6 +382,68 @@ describe('permissions and warehouse boundaries', () => {
 });
 
 describe('order validation and API errors', () => {
+  it('requires and stores a valid payment photo for purchase orders', async () => {
+    const productId = '00000000-0000-4000-8000-000000000001';
+    const withoutPhoto = await request('/api/v1/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'PURCHASE',
+        supplierId: 'supplier-1',
+        items: [{ productId, quantity: 1, unitPrice: 10 }],
+      }),
+    });
+
+    expect(withoutPhoto.status).toBe(400);
+    expect(await withoutPhoto.json()).toEqual({ error: 'A payment photo is required for purchase orders' });
+    expect(mockedDb.order.create).not.toHaveBeenCalled();
+
+    mockedDb.product.findMany.mockResolvedValue([{ id: productId }]);
+    mockedDb.order.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: 'order-1',
+      ...data,
+      items: [],
+    }));
+
+    const formData = new FormData();
+    formData.set('type', 'PURCHASE');
+    formData.set('supplierId', 'supplier-1');
+    formData.set('items', JSON.stringify([{ productId, quantity: 1, unitPrice: 10 }]));
+    formData.set(
+      'paymentPhoto',
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }),
+      'receipt.png'
+    );
+
+    const withPhoto = await request('/api/v1/orders', { method: 'POST', body: formData });
+
+    expect(withPhoto.status).toBe(201);
+    expect(await withPhoto.json()).toMatchObject({ hasPaymentProof: true });
+    expect(mockedDb.order.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ paymentProofKey: expect.stringMatching(/^[0-9a-f-]+\.png$/) }),
+    }));
+
+    const storedKey = (mockedDb.order.create.mock.calls[0][0] as {
+      data: { paymentProofKey: string };
+    }).data.paymentProofKey;
+    mockedDb.order.findUnique.mockResolvedValue({
+      paymentProofKey: storedKey,
+      items: [{ product: { warehouseId: 'warehouse-a' } }],
+    });
+    const proofResponse = await request('/api/v1/orders/order-1/payment-proof');
+    expect(proofResponse.status).toBe(200);
+    expect(proofResponse.headers.get('content-type')).toContain('image/png');
+    expect(Array.from(new Uint8Array(await proofResponse.arrayBuffer()))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+
+    mockedDb.order.findUnique.mockResolvedValue({
+      paymentProofKey: storedKey,
+      items: [{ product: { warehouseId: 'warehouse-b' } }],
+    });
+    const outsideWarehouse = await request('/api/v1/orders/order-1/payment-proof');
+    expect(outsideWarehouse.status).toBe(403);
+  });
+
   it('rejects purchase orders without a supplier', async () => {
     const response = await request('/api/v1/orders', {
       method: 'POST',

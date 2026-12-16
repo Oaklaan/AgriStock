@@ -83,8 +83,29 @@ export const transactionsApi = {
 export const ordersApi = {
   list: (params?: Record<string, any>) =>
     api.get('/orders', { params }).then((r) => r.data),
-  create: (data: any) =>
-    api.post('/orders', data).then((r) => r.data),
+  create: (data: {
+    type: 'PURCHASE' | 'SALES';
+    supplierId?: string;
+    paymentPhoto?: File;
+    notes?: string;
+    expectedAt?: string;
+    items: { productId: string; quantity: number; unitPrice: number }[];
+  }) => {
+    if (data.type === 'SALES') {
+      return api.post('/orders', data).then((r) => r.data);
+    }
+
+    const formData = new FormData();
+    formData.set('type', data.type);
+    if (data.supplierId) formData.set('supplierId', data.supplierId);
+    if (data.notes) formData.set('notes', data.notes);
+    if (data.expectedAt) formData.set('expectedAt', data.expectedAt);
+    formData.set('items', JSON.stringify(data.items));
+    if (data.paymentPhoto) formData.set('paymentPhoto', data.paymentPhoto);
+    return api.post('/orders', formData).then((r) => r.data);
+  },
+  paymentProof: (id: string) =>
+    api.get<Blob>(`/orders/${id}/payment-proof`, { responseType: 'blob' }).then((r) => r.data),
   complete: (id: string) =>
     api.post(`/orders/${id}/complete`).then((r) => r.data),
 };
