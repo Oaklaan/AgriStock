@@ -1,0 +1,206 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f0c08"/>
+      <stop offset="0.65" stop-color="#171107"/>
+      <stop offset="1" stop-color="#0a1710"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8fd180"/>
+      <stop offset="1" stop-color="#3a7a30"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2114"/>
+      <stop offset="1" stop-color="#1c1409"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000000" flood-opacity="0.42"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#background)"/>
+  <circle cx="1370" cy="85" r="290" fill="#5aaa4d" opacity="0.055"/>
+  <circle cx="1460" cy="760" r="240" fill="#2070a8" opacity="0.045"/>
+  <path d="M0 820 C300 740 520 860 830 760 C1120 666 1370 790 1600 630 L1600 900 L0 900 Z" fill="#1e4a1a" opacity="0.12"/>
+
+  <!-- Brand -->
+  <g transform="translate(92 64)">
+    <rect width="58" height="58" rx="16" fill="#2e5c26" stroke="#8fd180" stroke-opacity="0.38"/>
+    <path d="M29 43V29M29 29C18 29 14 21 14 14C25 14 29 20 29 29ZM29 29C40 29 44 21 44 14C33 14 29 20 29 29Z"
+          fill="none" stroke="#b8df86" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="166" y="87" fill="#f5ead6" font-family="Georgia, serif" font-size="34" font-weight="700">AgriStock</text>
+  <text x="166" y="116" fill="#c4a882" font-family="Arial, sans-serif" font-size="16" letter-spacing="3">SMART AGRICULTURAL STOCK MANAGEMENT</text>
+
+  <!-- Headline -->
+  <g transform="translate(92 168)">
+    <text fill="#f5ead6" font-family="Georgia, serif" font-size="58" font-weight="700">
+      <tspan x="0" y="50">Know what is in stock.</tspan>
+      <tspan x="0" y="112">Know what is needed next.</tspan>
+    </text>
+    <text x="4" y="157" fill="#c4a882" font-family="Arial, sans-serif" font-size="21">
+      One secure platform for agricultural hardware inventory, orders, stock movements,
+    </text>
+    <text x="4" y="184" fill="#c4a882" font-family="Arial, sans-serif" font-size="21">
+      warehouse teams, and real-time reorder alerts.
+    </text>
+  </g>
+
+  <!-- Dashboard mockup -->
+  <g transform="translate(820 58)" filter="url(#shadow)">
+    <rect width="680" height="460" rx="24" fill="#1c1409" stroke="#ffffff" stroke-opacity="0.10"/>
+    <rect x="0" y="0" width="152" height="460" rx="24" fill="#171106"/>
+    <rect x="152" y="0" width="1" height="460" fill="#ffffff" opacity="0.07"/>
+
+    <g transform="translate(22 26)">
+      <rect width="32" height="32" rx="9" fill="#2e5c26"/>
+      <path d="M16 24V15M16 15C10 15 8 11 8 7C14 7 16 10 16 15ZM16 15C22 15 24 11 24 7C18 7 16 10 16 15Z"
+            fill="none" stroke="#b8df86" stroke-width="2.5" stroke-linecap="round"/>
+      <text x="42" y="21" fill="#f5ead6" font-family="Arial, sans-serif" font-size="13" font-weight="700">AgriStock</text>
+    </g>
+
+    <g fill="#c4a882" font-family="Arial, sans-serif" font-size="12">
+      <rect x="18" y="82" width="116" height="38" rx="9" fill="#3a7a30" fill-opacity="0.24" stroke="#5aaa4d" stroke-opacity="0.30"/>
+      <text x="38" y="106" fill="#f5ead6">Dashboard</text>
+      <text x="38" y="151">Inventory</text>
+      <text x="38" y="196">Orders</text>
+      <text x="38" y="241">Transactions</text>
+      <text x="38" y="286">User access</text>
+    </g>
+
+    <!-- Dashboard content -->
+    <g transform="translate(178 24)">
+      <text fill="#f5ead6" font-family="Georgia, serif" font-size="20" font-weight="700">Inventory overview</text>
+      <text x="0" y="28" fill="#c4a882" font-family="Arial, sans-serif" font-size="10">Monday, 19 December 2026</text>
+
+      <g transform="translate(0 48)">
+        <g>
+          <rect width="112" height="88" rx="12" fill="#26351e" stroke="#ffffff" stroke-opacity="0.07"/>
+          <text x="14" y="26" fill="#c4a882" font-family="Arial, sans-serif" font-size="10">TOTAL PRODUCTS</text>
+          <text x="14" y="62" fill="#f5ead6" font-family="Georgia, serif" font-size="28" font-weight="700">248</text>
+        </g>
+        <g transform="translate(124 0)">
+          <rect width="112" height="88" rx="12" fill="#3b3018" stroke="#ffffff" stroke-opacity="0.07"/>
+          <text x="14" y="26" fill="#c4a882" font-family="Arial, sans-serif" font-size="10">LOW STOCK</text>
+          <text x="14" y="62" fill="#e09828" font-family="Georgia, serif" font-size="28" font-weight="700">18</text>
+        </g>
+        <g transform="translate(248 0)">
+          <rect width="112" height="88" rx="12" fill="#39251a" stroke="#ffffff" stroke-opacity="0.07"/>
+          <text x="14" y="26" fill="#c4a882" font-family="Arial, sans-serif" font-size="10">OUT OF STOCK</text>
+          <text x="14" y="62" fill="#e88878" font-family="Georgia, serif" font-size="28" font-weight="700">6</text>
+        </g>
+        <g transform="translate(372 0)">
+          <rect width="112" height="88" rx="12" fill="#1e342f" stroke="#ffffff" stroke-opacity="0.07"/>
+          <text x="14" y="26" fill="#c4a882" font-family="Arial, sans-serif" font-size="10">INVENTORY VALUE</text>
+          <text x="14" y="62" fill="#8fd180" font-family="Georgia, serif" font-size="23" font-weight="700">₹4.8L</text>
+        </g>
+      </g>
+
+      <!-- Chart -->
+      <g transform="translate(0 164)">
+        <rect width="298" height="196" rx="14" fill="#21180c" stroke="#ffffff" stroke-opacity="0.07"/>
+        <text x="18" y="25" fill="#e0c99a" font-family="Arial, sans-serif" font-size="12" font-weight="700">STOCK MOVEMENT · 30 DAYS</text>
+        <g stroke="#ffffff" stroke-opacity="0.055">
+          <line x1="18" y1="58" x2="280" y2="58"/>
+          <line x1="18" y1="96" x2="280" y2="96"/>
+          <line x1="18" y1="134" x2="280" y2="134"/>
+          <line x1="18" y1="172" x2="280" y2="172"/>
+        </g>
+        <path d="M18 150 C38 146 45 128 62 136 C82 145 92 112 112 116 C132 121 140 88 160 104 C180 118 192 76 212 82 C232 88 244 61 280 68"
+              fill="none" stroke="#5aaa4d" stroke-width="4" stroke-linecap="round"/>
+        <path d="M18 164 C42 158 52 168 72 152 C92 138 108 156 130 143 C150 130 168 148 188 137 C210 124 238 145 280 118"
+              fill="none" stroke="#e88878" stroke-width="3" stroke-linecap="round"/>
+      </g>
+
+      <!-- Alert panel -->
+      <g transform="translate(310 164)">
+        <rect width="174" height="196" rx="14" fill="#21180c" stroke="#ffffff" stroke-opacity="0.07"/>
+        <text x="16" y="25" fill="#e0c99a" font-family="Arial, sans-serif" font-size="12" font-weight="700">NEEDS ATTENTION</text>
+        <g transform="translate(16 42)">
+          <rect width="142" height="38" rx="8" fill="#4a3517" fill-opacity="0.7"/>
+          <circle cx="18" cy="19" r="5" fill="#e09828"/>
+          <text x="30" y="16" fill="#f5ead6" font-family="Arial, sans-serif" font-size="9" font-weight="700">Drip pipe 16 mm</text>
+          <text x="30" y="29" fill="#c4a882" font-family="Arial, sans-serif" font-size="8">12 remaining</text>
+        </g>
+        <g transform="translate(16 88)">
+          <rect width="142" height="38" rx="8" fill="#40251a" fill-opacity="0.7"/>
+          <circle cx="18" cy="19" r="5" fill="#e88878"/>
+          <text x="30" y="16" fill="#f5ead6" font-family="Arial, sans-serif" font-size="9" font-weight="700">NPK fertilizer</text>
+          <text x="30" y="29" fill="#c4a882" font-family="Arial, sans-serif" font-size="8">Out of stock</text>
+        </g>
+        <g transform="translate(16 134)">
+          <rect width="142" height="38" rx="8" fill="#1d3328" fill-opacity="0.7"/>
+          <circle cx="18" cy="19" r="5" fill="#8fd180"/>
+          <text x="30" y="16" fill="#f5ead6" font-family="Arial, sans-serif" font-size="9" font-weight="700">Seed sprayer</text>
+          <text x="30" y="29" fill="#c4a882" font-family="Arial, sans-serif" font-size="8">Stock received</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <!-- Feature strip -->
+  <g transform="translate(92 626)">
+    <rect width="1416" height="188" rx="22" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.08"/>
+
+    <g transform="translate(28 24)">
+      <rect width="252" height="140" rx="16" fill="#20170c" stroke="#5aaa4d" stroke-opacity="0.32"/>
+      <circle cx="38" cy="38" r="20" fill="#2e5c26"/>
+      <path d="M29 38H47M38 29V47" stroke="#8fd180" stroke-width="3" stroke-linecap="round"/>
+      <text x="68" y="35" fill="#f5ead6" font-family="Arial, sans-serif" font-size="16" font-weight="700">Inventory control</text>
+      <text x="68" y="56" fill="#c4a882" font-family="Arial, sans-serif" font-size="11">Products · SKU · suppliers</text>
+      <text x="22" y="87" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">Stock levels and reorder points</text>
+      <text x="22" y="111" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">across every warehouse</text>
+    </g>
+
+    <g transform="translate(304 24)">
+      <rect width="252" height="140" rx="16" fill="#20170c" stroke="#2070a8" stroke-opacity="0.32"/>
+      <circle cx="38" cy="38" r="20" fill="#1b4160"/>
+      <path d="M28 38H48M38 28V48" stroke="#74b8e8" stroke-width="3" stroke-linecap="round"/>
+      <text x="68" y="35" fill="#f5ead6" font-family="Arial, sans-serif" font-size="16" font-weight="700">Purchase &amp; sales</text>
+      <text x="68" y="56" fill="#c4a882" font-family="Arial, sans-serif" font-size="11">Orders · payment proof</text>
+      <text x="22" y="87" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">Create and complete orders</text>
+      <text x="22" y="111" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">with automatic stock updates</text>
+    </g>
+
+    <g transform="translate(580 24)">
+      <rect width="252" height="140" rx="16" fill="#20170c" stroke="#e09828" stroke-opacity="0.32"/>
+      <circle cx="38" cy="38" r="20" fill="#5a4218"/>
+      <path d="M38 27V39L46 44" fill="none" stroke="#e09828" stroke-width="3" stroke-linecap="round"/>
+      <text x="68" y="35" fill="#f5ead6" font-family="Arial, sans-serif" font-size="16" font-weight="700">Transaction ledger</text>
+      <text x="68" y="56" fill="#c4a882" font-family="Arial, sans-serif" font-size="11">Before · after · by whom</text>
+      <text x="22" y="87" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">Trace inbound, outbound,</text>
+      <text x="22" y="111" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">returns, damage and adjustments</text>
+    </g>
+
+    <g transform="translate(856 24)">
+      <rect width="252" height="140" rx="16" fill="#20170c" stroke="#b03020" stroke-opacity="0.32"/>
+      <circle cx="38" cy="38" r="20" fill="#5a2519"/>
+      <path d="M38 26C32 26 28 31 28 37V44L24 48H52L48 44V37C48 31 44 26 38 26ZM34 52C35 56 41 56 42 52"
+            fill="none" stroke="#e88878" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="68" y="35" fill="#f5ead6" font-family="Arial, sans-serif" font-size="16" font-weight="700">Live alerts</text>
+      <text x="68" y="56" fill="#c4a882" font-family="Arial, sans-serif" font-size="11">Low and out of stock</text>
+      <text x="22" y="87" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">Alert the right warehouse</text>
+      <text x="22" y="111" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">the moment stock is critical</text>
+    </g>
+
+    <g transform="translate(1132 24)">
+      <rect width="252" height="140" rx="16" fill="#20170c" stroke="#8b5cf6" stroke-opacity="0.32"/>
+      <circle cx="38" cy="38" r="20" fill="#3d3155"/>
+      <circle cx="38" cy="34" r="7" fill="none" stroke="#c7a8ff" stroke-width="2.5"/>
+      <path d="M27 48C29 42 34 40 38 40C42 40 47 42 49 48" fill="none" stroke="#c7a8ff" stroke-width="2.5"/>
+      <text x="68" y="35" fill="#f5ead6" font-family="Arial, sans-serif" font-size="16" font-weight="700">Role-based access</text>
+      <text x="68" y="56" fill="#c4a882" font-family="Arial, sans-serif" font-size="11">Admin · manager · warehouse</text>
+      <text x="22" y="87" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">Secure tools for every team</text>
+      <text x="22" y="111" fill="#c4a882" font-family="Arial, sans-serif" font-size="12">and assigned warehouse</text>
+    </g>
+  </g>
+
+  <!-- Footer -->
+  <g transform="translate(92 842)">
+    <text fill="#8fd180" font-family="Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOCUS ON THE FIELD.</text>
+    <text x="230" fill="#c4a882" font-family="Arial, sans-serif" font-size="13">LET AGRISTOCK MANAGE THE STOCK.</text>
+  </g>
+</svg>
