@@ -2,7 +2,7 @@
 
 AgriInventory is a role-based inventory and stock management platform for agricultural hardware businesses. It gives administrators, managers, and warehouse teams one shared system for tracking products, stock movements, purchases, sales, suppliers, warehouses, and low-stock conditions.
 
-![AgriStock poster](publics/AgriStock-Poster.svg)
+<img src="publics/AgriStock-Poster.svg" alt="AgriStock poster" width="100%" />
 
 ## Why AgriInventory
 

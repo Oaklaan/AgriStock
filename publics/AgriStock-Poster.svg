@@ -37,15 +37,15 @@
 
   <!-- Headline -->
   <g transform="translate(92 168)">
-    <text fill="#f5ead6" font-family="Georgia, serif" font-size="58" font-weight="700">
+    <text fill="#f5ead6" font-family="Georgia, serif" font-size="50" font-weight="700">
       <tspan x="0" y="50">Know what is in stock.</tspan>
       <tspan x="0" y="112">Know what is needed next.</tspan>
     </text>
-    <text x="4" y="157" fill="#c4a882" font-family="Arial, sans-serif" font-size="21">
-      One secure platform for agricultural hardware inventory, orders, stock movements,
+    <text x="4" y="157" fill="#c4a882" font-family="Arial, sans-serif" font-size="19">
+      Inventory, orders, stock movements, and timely alerts in one place.
     </text>
-    <text x="4" y="184" fill="#c4a882" font-family="Arial, sans-serif" font-size="21">
-      warehouse teams, and real-time reorder alerts.
+    <text x="4" y="184" fill="#c4a882" font-family="Arial, sans-serif" font-size="19">
+      Built for agricultural hardware teams and warehouses.
     </text>
   </g>
 
